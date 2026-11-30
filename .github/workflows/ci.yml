@@ -58,7 +58,7 @@ jobs:
       - name: pip-audit (dependency CVEs)
         run: pip-audit --strict
       - name: gitleaks (secret scan)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           # Without a token the action looks up the repo owner anonymously, and
           # on a shared runner IP that call gets rate-limited — which it then
