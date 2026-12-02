@@ -186,6 +186,12 @@ def test_kernels_and_prune_and_eeprom(helper) -> None:
     assert (result["freed_build"], result["freed_images"]) == ("1.2GB", "800MB")
     assert "volume" not in helper.calls() and "system prune" not in helper.calls()
 
+    helper.run("tidy")                                  # monthly: leftovers only
+    calls = helper.calls().splitlines()
+    assert "docker builder prune -f --filter until=168h" in calls
+    assert calls[-1] == "docker image prune -f"         # untagged only, never -a
+    assert helper.json("result.json")["action"] == "tidy"
+
     helper.run("eeprom")
     assert "rpi-eeprom-update -a" in helper.calls()
     assert "reboot" not in helper.calls()

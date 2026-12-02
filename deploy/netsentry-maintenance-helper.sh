@@ -19,6 +19,8 @@
 #                 apt-get -y upgrade --with-new-pkgs (never removes anything)
 #   prune         docker builder prune -af + docker image prune -af
 #                 (never volumes, never containers)
+#   tidy          the monthly build clean-up: build cache unused for 7 days and
+#                 untagged (<none>) images only; tagged images stay for rollbacks
 #   kernels-plan  the apt-get autoremove --purge plan (plan-kernels.json)
 #   kernels       re-simulate; only if the hash still matches, autoremove --purge
 #   eeprom        rpi-eeprom-update -a (stages it; applied on the next restart)
@@ -68,7 +70,7 @@ word=${word# }
 word=${word%% *}
 
 case "$word" in
-    reboot|refresh|upgrade|prune|kernels-plan|kernels|eeprom|status|health) ;;
+    reboot|refresh|upgrade|prune|tidy|kernels-plan|kernels|eeprom|status|health) ;;
     *)
         # The content is never logged: it is not ours to repeat.
         say "ignored an unknown request"
@@ -507,6 +509,20 @@ def do_prune(started):
            error=tail(out1 + "\n" + out2) if (rc1 or rc2) else [])
 
 
+def do_tidy(started):
+    """Build leftovers only: old build cache and untagged images (never -a)."""
+    if shutil.which("docker", path=PATH) is None:
+        result(started, exit=127, error=["docker is not installed"])
+        return
+    rc1, out1 = run(["docker", "builder", "prune", "-f", "--filter", "until=168h"], 1800)
+    rc2, out2 = run(["docker", "image", "prune", "-f"], 1800)
+    m1 = re.search(r"Total:\s*(\S+)", out1)
+    m2 = re.search(r"Total reclaimed space:\s*(\S+)", out2)
+    result(started, exit=rc1 or rc2, freed_build=m1.group(1) if m1 else "0B",
+           freed_images=m2.group(1) if m2 else "0B",
+           error=tail(out1 + "\n" + out2) if (rc1 or rc2) else [])
+
+
 def do_eeprom(started):
     rc, out = run(["rpi-eeprom-update", "-a"], 600)
     result(started, exit=rc, output=tail(out, 8))
@@ -574,6 +590,7 @@ def do_health(started):
 READ_ONLY = {"refresh": "plan-upgrade.json", "kernels-plan": "plan-kernels.json",
              "status": "status.json", "health": "health.json"}
 ACTIONS = {"refresh": do_refresh, "upgrade": do_upgrade, "prune": do_prune,
+           "tidy": do_tidy,
            "kernels-plan": do_kernels_plan, "kernels": do_kernels, "eeprom": do_eeprom,
            "status": do_status, "reboot": do_reboot, "health": do_health}
 

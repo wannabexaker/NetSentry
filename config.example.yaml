@@ -161,6 +161,8 @@ plugins:
     config:
       notice_cron: "0 10 * * sat"     # "N updates are waiting" (change live with /settings;
                                       # "" = no notice)
+      tidy_cron: "45 4 1 * *"         # monthly build clean-up, no tap needed: build cache
+                                      # unused 7 days + untagged images ("" = off)
       # helper_dir: /var/lib/netsentry-maintenance
 
   - name: workstation                 # /pc: watch, wake and manage a (gaming / AI) PC

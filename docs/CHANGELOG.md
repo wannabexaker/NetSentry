@@ -2,6 +2,18 @@
 
 All notable changes to NetSentry.
 
+## [0.37.1] — 2026-12-02
+
+### Added
+
+- **Monthly build clean-up, automatic** (`maintenance`, `tidy_cron`, default
+  the 1st of each month at 04:45; movable or switched off in `/settings`):
+  removes Docker build cache unused for 7 days and untagged `<none>` images
+  left by rebuilds. Tagged images stay (rollbacks), volumes and containers
+  are never touched; the full clean-up stays behind `🧹 Clean Docker`. One
+  short message only when something was freed; skipped when another
+  maintenance action is running. New helper word `tidy`.
+
 ## [0.37.0] — 2026-11-27
 
 ### Added

@@ -241,6 +241,7 @@ are waiting" once per set of packages (from `apt list --upgradable`, no root).
 | Key | Type | Default | Notes |
 |---|---:|---|---|
 | `notice_cron` | string | `0 10 * * sat` | When to look for waiting updates; `""` = no notice |
+| `tidy_cron` | string | `45 4 1 * *` | Automatic build clean-up (no tap): Docker build cache unused for 7 days and untagged `<none>` images. Tagged images stay for rollbacks; volumes and containers are never touched. One message only when something was freed; `""` = off |
 | `helper_dir` | string | `/var/lib/netsentry-maintenance` | Where the helper answers (root-owned, read-only for NetSentry) |
 | `request_file` | string | `<state>/power/request` | The file the helper's path unit watches |
 | `helper_wait_s` | float | `20` | Wait before reporting "helper not installed" |

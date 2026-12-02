@@ -23,6 +23,7 @@ LABELS: dict[str, str] = {
     "refresh": "The update check",
     "upgrade": "The upgrade",
     "prune": "The Docker clean-up",
+    "tidy": "The build clean-up",
     "kernels-plan": "The old-kernel check",
     "kernels": "The old-kernel removal",
     "eeprom": "The bootloader update",

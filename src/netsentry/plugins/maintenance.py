@@ -33,6 +33,9 @@ Config keys:
     request_file    the request file (default the power plugin's power/request)
     notice_cron     when to look for waiting updates (default "0 10 * * sat";
                     "" turns the notice off)
+    tidy_cron       the automatic build clean-up: build cache unused for 7 days
+                    and untagged images (default "45 4 1 * *", the 1st of each
+                    month; "" turns it off). Tagged images are kept for rollbacks.
     helper_wait_s   how long to wait for the helper to pick a request up (default 20)
 """
 
@@ -57,12 +60,12 @@ from ..core.plugin import HealthCheck, Plugin, ScheduledTask
 Ack = Callable[..., None]
 
 _CHECK = "Maintenance helper"
-_CHANGING = frozenset({"upgrade", "prune", "kernels", "eeprom", "reboot"})
+_CHANGING = frozenset({"upgrade", "prune", "tidy", "kernels", "eeprom", "reboot"})
 # The file each read-only word answers in; the changing ones answer in result.json.
 _OUTPUT = {"refresh": "plan-upgrade.json", "kernels-plan": "plan-kernels.json",
            "status": "status.json", "health": "health.json"}
 _MAX_WAIT_S = {"upgrade": 75 * 60, "kernels": 35 * 60, "refresh": 20 * 60,
-               "prune": 35 * 60, "health": 10 * 60}
+               "prune": 35 * 60, "tidy": 35 * 60, "health": 10 * 60}
 _DEFAULT_MAX_WAIT_S = 10 * 60
 _HISTORY_KEEP = 200
 _SHOW_PACKAGES = 40
@@ -72,7 +75,8 @@ _DOCKER = re.compile(r"^(docker-|docker\.io$|containerd)")
 _KERNEL = re.compile(r"^(linux-image|linux-modules|raspberrypi-kernel)")
 _KERNELISH = re.compile(r"^(linux-(image|headers|modules|kbuild|support|config)|"
                         r"raspberrypi-kernel|initramfs)")
-_DONE = {"upgrade": "Upgrade", "prune": "Docker clean-up", "kernels": "Old kernels",
+_DONE = {"upgrade": "Upgrade", "prune": "Docker clean-up", "tidy": "Build clean-up",
+         "kernels": "Old kernels",
          "eeprom": "Bootloader", "reboot": "Restart"}
 
 
@@ -97,10 +101,14 @@ class MaintenancePlugin(Plugin):
             self._start_watch()
 
     def scheduled_tasks(self) -> list[ScheduledTask]:
+        tasks = []
         cron = str(self.cfg.get("notice_cron", "0 10 * * sat") or "").strip()
-        if not cron or cron.lower() in ("off", "never", "false"):
-            return []
-        return [ScheduledTask(cron=cron, func=self.weekly_notice, name="weekly")]
+        if cron and cron.lower() not in ("off", "never", "false"):
+            tasks.append(ScheduledTask(cron=cron, func=self.weekly_notice, name="weekly"))
+        tidy = str(self.cfg.get("tidy_cron", "45 4 1 * *") or "").strip()
+        if tidy and tidy.lower() not in ("off", "never", "false"):
+            tasks.append(ScheduledTask(cron=tidy, func=self.monthly_tidy, name="tidy"))
+        return tasks
 
     # ─── commands and buttons ────────────────────────────────────
 
@@ -346,6 +354,13 @@ class MaintenancePlugin(Plugin):
             self.log.error("maintenance %s finished: %s", action, outcome)
         else:
             self.log.warning("maintenance %s finished: %s", action, outcome)
+        if pending.get("auto"):
+            # Nobody tapped anything: a short notice, and none when nothing was freed.
+            if outcome.startswith("failed"):
+                self.notifier.notify(notify.ATTENTION, text, buttons=rows)
+            elif not _freed_nothing(data):
+                self.notifier.notify(notify.INFO, text, buttons=rows)
+            return
         self._show(chat_id, None, text, rows)
 
     # ─── screens ─────────────────────────────────────────────────
@@ -573,6 +588,12 @@ class MaintenancePlugin(Plugin):
             lines.append(f"Freed: build cache {r.get('freed_build', '0B')} · "
                          f"unused images {r.get('freed_images', '0B')}")
             outcome = f"freed {r.get('freed_build', '0B')} + {r.get('freed_images', '0B')}"
+        elif action == "tidy":
+            lines.append(f"Freed: old build cache {r.get('freed_build', '0B')} · "
+                         f"leftover untagged images {r.get('freed_images', '0B')}")
+            lines.append("Automatic, once a month. Tagged images are kept for rollbacks; "
+                         "🧹 Clean Docker in /maintenance removes those too.")
+            outcome = f"freed {r.get('freed_build', '0B')} + {r.get('freed_images', '0B')}"
         elif action == "eeprom":
             lines += [f"   {line}" for line in (r.get("output") or [])[-4:]]
             if ok:
@@ -659,6 +680,35 @@ class MaintenancePlugin(Plugin):
             else:
                 lines.append(f"{ui.INFO} {short} — {state} (was not running before either)")
         return lines, problems
+
+    # ─── the monthly build clean-up ──────────────────────────────
+
+    def monthly_tidy(self) -> None:
+        """Clear build leftovers without asking: old build cache, untagged images.
+
+        The owner wants the builds' rubbish to go now and then on its own
+        (2026-12-02). Nothing a project could still need is touched: tagged
+        images stay (rollbacks); volumes and containers are never touched.
+        """
+        if not self._out.is_dir():
+            return
+        with self._lock:
+            refusal = self._refusal()
+            if refusal:
+                self.log.info("maintenance tidy skipped: %s", ui.strip_html(refusal)[:120])
+                return
+            try:
+                self._request.parent.mkdir(parents=True, exist_ok=True)
+                self._request.write_text("tidy\n", encoding="utf-8")
+            except OSError:
+                self.log.exception("could not write the tidy request")
+                return
+            write_json(self._pending_file, {
+                "action": "tidy", "view": "tidy", "chat_id": None, "message_id": None,
+                "requested": time.time(), "auto": True})
+        self.log.warning("Maintenance tidy started (monthly, automatic)")
+        self._history("tidy", "requested (automatic)")
+        self._start_watch()
 
     # ─── the weekly notice ───────────────────────────────────────
 
@@ -794,6 +844,11 @@ def _num(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _freed_nothing(r: dict) -> bool:
+    return all(str(r.get(k) or "0B").strip() in ("0B", "0", "")
+               for k in ("freed_build", "freed_images"))
 
 
 def _plan_file(kind: str) -> str:

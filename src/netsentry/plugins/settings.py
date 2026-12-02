@@ -32,6 +32,7 @@ _JOBS: list[tuple[str, str, str]] = [
     ("cs", "channel_scan.weekly", "📻 WiFi channel scan"),
     ("ti", "threat_detector.intel", "🧠 Malware-list update"),
     ("mt", "maintenance.weekly", "🧰 Pi updates notice"),
+    ("tc", "maintenance.tidy", "🧹 Build clean-up"),
 ]
 _MODES = ("daily", "weekly", "monthly")
 

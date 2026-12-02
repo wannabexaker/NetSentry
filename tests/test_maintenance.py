@@ -401,8 +401,36 @@ def test_weekly_notice_once_per_set_and_never_for_zero(tmp_path: Path,
 
 def test_the_notice_schedule_can_be_moved_or_switched_off(tmp_path: Path) -> None:
     tasks = _plugin(tmp_path).scheduled_tasks()
-    assert [(t.name, t.cron) for t in tasks] == [("weekly", "0 10 * * sat")]
-    assert _plugin(tmp_path / "b", notice_cron="").scheduled_tasks() == []
+    assert [(t.name, t.cron) for t in tasks] == [("weekly", "0 10 * * sat"),
+                                                 ("tidy", "45 4 1 * *")]
+    assert _plugin(tmp_path / "b", notice_cron="", tidy_cron="").scheduled_tasks() == []
+
+
+def test_monthly_tidy_runs_without_a_tap_and_reports_only_what_it_freed(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    p.monthly_tidy()
+    assert _request(tmp_path).read_text(encoding="utf-8") == "tidy\n"
+    _helper(tmp_path, "result.json", {"action": "tidy", "exit": 0,
+                                      "freed_build": "2.1GB", "freed_images": "300MB"})
+    p._check_pending()
+    sent = [m for m in p.notifier.mock_calls if m[0] == "notify"]
+    assert len(sent) == 1 and "old build cache 2.1GB" in sent[0].args[1]
+    assert not [m for m in p.notifier.mock_calls if m[0] in ("send_to", "edit_message")]
+
+    p.notifier.reset_mock()
+    p.monthly_tidy()                                   # nothing to free: no message at all
+    _helper(tmp_path, "result.json", {"action": "tidy", "exit": 0,
+                                      "freed_build": "0B", "freed_images": "0B"})
+    p._check_pending()
+    assert not p.notifier.mock_calls
+    assert "Build clean-up" in "\n".join(p._recent())
+
+
+def test_monthly_tidy_waits_for_a_busy_helper(tmp_path: Path) -> None:
+    p = _plugin(tmp_path)
+    _helper(tmp_path, "busy.json", {"action": "upgrade", "pid": os.getpid()})
+    p.monthly_tidy()
+    assert not _request(tmp_path).exists()
 
 
 # ─── buttons and history ─────────────────────────────────────────
