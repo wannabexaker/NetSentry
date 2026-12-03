@@ -15,7 +15,7 @@ What does this PR do, in one paragraph?
 - [ ] Branched off `main`
 - [ ] No secrets in code or examples
 - [ ] No personal data, hostnames, or hardcoded IPs leaked
-- [ ] `docs/CHANGELOG.md` updated under `## [Unreleased]`
+- [ ] `CHANGELOG.md` updated under `## [Unreleased]`
 - [ ] If plugin uses AI: every call gated by `self.ai.is_available()`
 - [ ] `ruff check .` clean
 - [ ] Tested locally (`netsentry start` runs without errors)

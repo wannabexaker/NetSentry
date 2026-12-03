@@ -12,7 +12,11 @@ new host and Operations for an existing deployment.
 - [Guest WiFi rotation](GUEST_WIFI.md) — RouterOS profile/inline behavior,
   exact commands, verification, and recovery.
 - [Troubleshooting](TROUBLESHOOTING.md) — bot, DNS, router, dashboard, health,
-  and Ollama failure paths.
+  and AI-server failure paths.
+- [Gaming PC](WORKSTATION.md) — `/pc` and `/aicontrol`: watch, wake and manage
+  a PC from Telegram through a restricted key.
+- [Locator](LOCATOR.md) — `/where`: rough position of every WiFi device, and
+  the optional ESP32 sensors for a floor map.
 - [Security](SECURITY.md) — operator threat model and deployment controls.
 - [Threat model](THREAT_MODEL.md) — adversarial view: threats mapped to controls.
 
@@ -24,4 +28,7 @@ new host and Operations for an existing deployment.
 - [Architecture](ARCHITECTURE.md) — components, concurrency, data flow, and
   state.
 - [Plugins](PLUGINS.md) — commands, config defaults, schedules, and state.
-- [Changelog](CHANGELOG.md) — release history.
+- [Read access](READ_ACCESS.md) — the read-only JSON contract another program
+  may query over a pinned SSH key.
+- [Telegram UI conventions](UI.md) — how every message and button should look.
+- [Changelog](../CHANGELOG.md) — release history.

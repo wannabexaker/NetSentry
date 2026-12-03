@@ -45,7 +45,7 @@ contribution we can think of.
   (`plugin/parental-control`, `fix/scheduler-timezone`).
 - One concern per PR. A new plugin is one PR. A bug fix is another.
 - Commit messages: imperative, present tense, no AI co-author lines.
-- Update `docs/CHANGELOG.md` under an `## [Unreleased]` heading.
+- Update `CHANGELOG.md` under an `## [Unreleased]` heading.
 
 ## New plugin checklist
 
