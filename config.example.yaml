@@ -187,9 +187,9 @@ plugins:
       ai_tunnel_port: 0               # e.g. 11234 with ai: provider: openai (see below)
       ai_remote_port: 1234            # LM Studio's port on the PC
 
-  # - name: ai_control                # /aicontrol: AI Mission Control on that PC — services,
-  #   enabled: true                   # models, agent models, game mode, page sharing.
-  #   config: {}                      # no keys: uses the workstation plugin's PC (docs/WORKSTATION.md)
+  - name: ai_control                  # /aicontrol: AI Mission Control on that PC — services,
+    enabled: false                    # models, agent models, game mode, page sharing.
+    config: {}                        # no keys: uses the workstation plugin's PC (docs/WORKSTATION.md)
 
   - name: remote_keyboard             # dashboard "Remote": type and use the mouse on the PC
     enabled: false                    # off unless enabled AND relay_host set (or transport: local);
@@ -275,6 +275,18 @@ plugins:
     config:
       cron: "0 8 * * *"
       overnight_start_hour: 20
+
+  - name: wifi_monitor                # /wifi: passive deauth-flood and evil-twin detection
+    enabled: false                    # needs a USB WiFi adapter that does monitor mode, and the
+    config:                           # unit's AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+      interface: wlan1
+      protect_ssids: []               # your own SSIDs, e.g. ["Home", "Home-IoT"]
+      allow_bssids: []                # your own access points' BSSIDs
+      channels: [1, 6, 11]
+      hop_seconds: 8
+      deauth_threshold: 20            # deauth frames per window before it is called a flood
+      retry_seconds: 300              # keep retrying a dead adapter, and say so
+      # use_sudo: false               # NoNewPrivileges in the unit blocks sudo anyway
 
   - name: lan_scanner
     enabled: true

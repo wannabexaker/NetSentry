@@ -73,16 +73,25 @@ disk or login condition first.
 `bind_host: auto` uses Tailscale IPv4 or loopback. `0.0.0.0` is opt-in and does
 not itself make the host reachable through UFW.
 
-## AI/Ollama is offline
+## The AI server is offline
 
-Check that the configured host is reachable and Ollama is listening:
+Check that the configured server answers. For `provider: ollama`:
 
 ```bash
 curl --max-time 2 http://<OLLAMA_HOST>:11434/api/tags
 ```
 
-Verify the `OLLAMA_HOST` vault key and AI model configuration. A disabled or
-unreachable AI client must not block non-AI plugins.
+For `provider: openai` (LM Studio, vLLM, llama.cpp, …), ask the `base_url`
+for its models:
+
+```bash
+curl --max-time 2 <BASE_URL>/models
+```
+
+Verify the `OLLAMA_HOST` vault key or the `base_url`, and the model name. When
+the server sits on another PC behind the `workstation` plugin's SSH tunnel, the
+tunnel only exists while that PC is on. A disabled or unreachable AI client
+must not block non-AI plugins.
 
 ## Guest QR does not work
 

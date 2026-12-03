@@ -75,7 +75,10 @@ netsentry secret set SSH_KEY '<ABSOLUTE_SSH_KEY_PATH>'
 netsentry secret list
 ```
 
-Set `OLLAMA_HOST` only when an enabled plugin uses the local AI integration.
+AI is optional and no plugin needs it today. To connect one, set `ai:` in
+`config.yaml`: `provider: ollama` with the `OLLAMA_HOST` secret, or
+`provider: openai` with a `base_url` for any OpenAI-compatible server (LM
+Studio, vLLM, llama.cpp). Both forms are in `config.example.yaml`.
 The `secret list` command prints key names, not values.
 
 Edit `~/.config/netsentry/config.yaml`. At minimum, verify:
@@ -141,7 +144,7 @@ for a firewall. Permit TCP `8088` only on the intended Tailscale interface and
 keep it blocked on untrusted LAN/WAN interfaces. The token rotates whenever
 NetSentry restarts.
 
-## Upgrade to 0.3.0
+## Upgrade
 
 ```bash
 cd ~/NetSentry

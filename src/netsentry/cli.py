@@ -146,11 +146,18 @@ def start(config):
 
 @main.command()
 def status():
-    """Show NetSentry runtime status (queries systemd if available)."""
+    """Show NetSentry runtime status (queries systemd if available).
+
+    The service is installed system-wide (docs/INSTALL.md); a per-user unit is
+    only tried when no system unit exists.
+    """
     import subprocess
     try:
-        r = subprocess.run(["systemctl", "--user", "status", "netsentry"],
+        r = subprocess.run(["systemctl", "status", "--no-pager", "netsentry"],
                            capture_output=True, text=True, timeout=5)
+        if r.returncode == 4:                    # 4 = no such unit
+            r = subprocess.run(["systemctl", "--user", "status", "--no-pager", "netsentry"],
+                               capture_output=True, text=True, timeout=5)
         click.echo(r.stdout or r.stderr)
     except FileNotFoundError:
         click.echo("systemctl not available")
