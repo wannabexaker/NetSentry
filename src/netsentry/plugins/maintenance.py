@@ -77,7 +77,8 @@ _KERNELISH = re.compile(r"^(linux-(image|headers|modules|kbuild|support|config)|
                         r"raspberrypi-kernel|initramfs)")
 _DONE = {"upgrade": "Upgrade", "prune": "Docker clean-up", "tidy": "Build clean-up",
          "kernels": "Old kernels",
-         "eeprom": "Bootloader", "reboot": "Restart"}
+         "eeprom": "Bootloader", "reboot": "Restart",
+         "dns-plain": "Unencrypted DNS", "dns-encrypted": "Encrypted DNS"}
 
 
 class MaintenancePlugin(Plugin):
@@ -448,6 +449,8 @@ class MaintenancePlugin(Plugin):
         code = last.get("exit")
         if last.get("changed"):
             verdict = "not done (the list changed)"
+        elif last.get("refused"):
+            verdict = "not done (refused)"
         elif code in (0, None):
             verdict = f"{ui.OK} done"
         else:

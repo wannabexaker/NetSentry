@@ -20,7 +20,7 @@ _CATEGORIES: list[tuple[str, str, tuple[str, ...]]] = [
     ("net", "🌐 Network", ("router_info", "lan_scanner", "locator", "lan_dashboard",
                            "pihole_stats", "speedtest", "channel_scan",
                            "traffic_report")),
-    ("sec", "🛡 Security", ("threat_detector", "who_asked", "security_actions",
+    ("sec", "🛡 Security", ("threat_detector", "who_asked", "dns_privacy", "security_actions",
                            "wifi_monitor")),
     ("guest", "📶 Guest WiFi", ("guest_wifi_rotator",)),
     ("sys", "🩺 System", ("self_check", "site_watch", "access", "settings", "power", "maintenance",

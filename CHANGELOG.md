@@ -2,6 +2,32 @@
 
 All notable changes to NetSentry.
 
+## [0.38.0] — 2026-12-05
+
+### Added
+
+- **`/dns`** (new plugin `dns_privacy`, off by default): is the house's DNS
+  hidden from the ISP? One button screen: Pi-hole's upstream (encrypted, or
+  `UNENCRYPTED (<list>)`, read from `pihole.toml`), the local encrypted
+  resolver (answers in N ms), DNSSEC (validating / not validating), open
+  DNS-over-TLS connections (port 853, from `/proc/net/tcp`), and a read-only
+  router check that warns when the ISP's DNS is back as a fallback
+  (`dynamic-servers`, `use-peer-dns`). It ends with what the ISP can still see.
+- **Watchdog** `dns_privacy.watch` (every 2 minutes): after 2 bad readings in a
+  row one alert, and one message when it is back. The resolver alert offers
+  `🔓 Temporary unencrypted DNS` (after a confirmation); once the resolver
+  answers again, `🔒 Back to encrypted`. Never switches by itself. `/health`
+  gets `Encrypted DNS resolver` and `Pi-hole upstream encrypted`.
+- **Helper words `dns-plain` and `dns-encrypted`** (maintenance root helper):
+  point Pi-hole's upstream at Quad9 directly, or back at `127.0.0.1#5335` —
+  the latter only when the local resolver answers right then, otherwise
+  refused with nothing changed.
+- `core/dnsprobe.py`: a raw UDP DNS query (stdlib only) reading rcode, AD flag
+  and answer count. `Router.dns_settings()` (read-only).
+- [docs/DNS_PRIVACY.md](docs/DNS_PRIVACY.md): unbound with DNS-over-TLS to
+  Quad9 + Cloudflare and DNSSEC on 127.0.0.1:5335, Pi-hole and router set-up,
+  the escape hatch, rollback.
+
 ## [0.37.2] — 2026-12-05
 
 ### Changed

@@ -474,6 +474,52 @@ never dropped); "nobody asked, rule removed" is `info`.
 | `pihole_api` | string | `http://127.0.0.1` | Pi-hole v6 web API base URL (block / unblock) |
 | `cli_pw_path` | string | `/etc/pihole/cli_pw` | Pi-hole's CLI password file; NetSentry's user must be able to read it |
 
+## `dns_privacy`
+
+`/dns` shows whether the house's DNS is hidden from the ISP; off by default.
+The set-up it watches (Pi-hole → local DNS-over-TLS resolver, no ISP DNS on the
+router) is in [DNS privacy](DNS_PRIVACY.md). One screen, `🔄 Refresh` redraws:
+
+| Line | Where it comes from |
+|---|---|
+| Pi-hole upstream | `dns.upstreams` in `pihole_toml` (`tomllib`): encrypted when every entry is in `encrypted_upstream`, else `UNENCRYPTED (<list>)` |
+| Encrypted resolver | A raw UDP query (`core/dnsprobe.py`) for `test_domain` to `resolver_host:resolver_port`: answer time or the failure |
+| DNSSEC | Validating when `test_domain` comes back with the AD flag and `dnssec_fail_domain` with SERVFAIL |
+| Encrypted connections | ESTABLISHED TCP connections to remote port 853 in `/proc/net/tcp` + `tcp6` (no root) |
+| Router fallback | Read-only over SSH: `/ip dns` `servers` / `dynamic-servers` and the `wan_interface` DHCP client's `use-peer-dns`. A warning when dynamic servers exist or `use-peer-dns` is on; "unknown" when the router doesn't answer |
+
+The screen ends with what the ISP still sees (connection IPs, the TLS site
+name). A watchdog (`dns_privacy.watch`, `watch_cron`) queries the resolver and
+Pi-hole (`pihole_host:pihole_port`; any reply but REFUSED counts as up — with
+the resolver down Pi-hole still replies SERVFAIL, which is the resolver's
+alert). After `fail_threshold` bad readings in a row it sends one `urgent`
+alert, and one `recovery` when it is back (for the resolver, the `self_check`
+watchdog sends that one when it is loaded). The resolver alert carries `🔓
+Temporary unencrypted DNS` → a confirmation → helper word `dns-plain`. While
+Pi-hole is on unencrypted DNS and the resolver answers again, the recovery
+message and the screen offer `🔒 Back to encrypted` → helper word
+`dns-encrypted`, which the helper refuses while the resolver is silent.
+NetSentry never switches by itself. `/health` gets `Encrypted DNS resolver` and
+`Pi-hole upstream encrypted` (an unencrypted upstream the owner chose with the
+button is listed but not alerted). State: `watch.json` (streaks, open alerts,
+when the owner switched to unencrypted).
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `pihole_toml` | string | `/etc/pihole/pihole.toml` | Pi-hole v6 config (world-readable) |
+| `encrypted_upstream` | string or list | `127.0.0.1#5335` | Upstream(s) that count as encrypted |
+| `resolver_host` / `resolver_port` | string / int | `127.0.0.1` / `5335` | The encrypted resolver |
+| `pihole_host` / `pihole_port` | string / int | `127.0.0.1` / `53` | Pi-hole's DNS |
+| `test_domain` | string | `cloudflare.com` | A DNSSEC-signed name |
+| `dnssec_fail_domain` | string | `dnssec-failed.org` | Must come back SERVFAIL |
+| `timeout_s` | float | `2` | Per query |
+| `watch_cron` | string | `*/2 * * * *` | The watchdog; `""` = off |
+| `fail_threshold` | int | `2` | Bad readings in a row before alerting |
+| `wan_interface` | string | `ether1` | The router's WAN DHCP client |
+| `helper_dir` | string | `/var/lib/netsentry-maintenance` | Where the root helper answers |
+| `request_file` | string | `<state>/power/request` | The helper's request file |
+| `helper_wait_s` / `result_wait_s` | float | `20` / `60` | Wait for the helper to pick up / to answer |
+
 ## `menu`
 
 `/menu` shows every registered command as buttons, grouped by area; tapping one

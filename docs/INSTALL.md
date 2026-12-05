@@ -193,8 +193,9 @@ script and create the folders as above, reinstall both units, then
 
 The path unit watches `~/.local/share/netsentry/power/request`; the service
 runs the helper, which deletes the file first and acts only on one word from a
-fixed list (`reboot`, `refresh`, `upgrade`, `prune`, `kernels-plan`, `kernels`,
-`eeprom`, `status`, `health`). Its answers go to `/var/lib/netsentry-maintenance`
+fixed list (`reboot`, `refresh`, `upgrade`, `prune`, `tidy`, `kernels-plan`,
+`kernels`, `eeprom`, `status`, `health`, `dns-plain`, `dns-encrypted` — the
+last two switch Pi-hole's upstream, see [DNS privacy](DNS_PRIVACY.md)). Its answers go to `/var/lib/netsentry-maintenance`
 (root-owned, readable by NetSentry, not writable), its logs to
 `/var/log/netsentry-maintenance` (the newest 20). Without the helper, the
 buttons report that it is not installed and nothing happens. To use

@@ -266,6 +266,37 @@ class ArpEntry:
     complete: bool    # true if the entry has a valid MAC; stale otherwise
 
 
+@dataclass(frozen=True)
+class DnsSettings:
+    """The router's own resolver settings (``/ip dns``) and whether the WAN's
+    DHCP client takes the ISP's DNS servers (``use-peer-dns``)."""
+    servers: tuple[str, ...]          # static, set by the owner
+    dynamic_servers: tuple[str, ...]  # learned (DHCP / PPP): usually the ISP's
+    use_peer_dns: bool | None         # None: no DHCP client on that interface
+
+
+def _routeros_list(value: str) -> tuple[str, ...]:
+    """``9.9.9.9;192.0.2.53`` / ``9.9.9.9,192.0.2.53`` → a tuple, "" → ()."""
+    return tuple(v.strip() for v in re.split(r"[;,]", value or "") if v.strip())
+
+
+def parse_dns_settings(out: str) -> DnsSettings | None:
+    """Parse the ``DNS-SERVERS= / DNS-DYNAMIC= / PEERDNS=`` lines of
+    :meth:`MikroTikRouter.dns_settings`; None when they are not all there."""
+    kv: dict[str, str] = {}
+    for line in (out or "").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep:
+            kv[key.strip()] = value.strip()
+    if not {"DNS-SERVERS", "DNS-DYNAMIC", "PEERDNS"} <= kv.keys():
+        return None
+    peer = kv["PEERDNS"].lower()
+    use_peer = True if peer in ("true", "yes") else False if peer in ("false", "no") else None
+    return DnsSettings(servers=_routeros_list(kv["DNS-SERVERS"]),
+                       dynamic_servers=_routeros_list(kv["DNS-DYNAMIC"]),
+                       use_peer_dns=use_peer)
+
+
 @dataclass
 class SystemStats:
     uptime_seconds: int
@@ -376,6 +407,11 @@ class Router(ABC):
     def join_events(self) -> list[JoinEvent]:
         """Recent WiFi-connect / DHCP-assign events still in the router log."""
         return []
+
+    def dns_settings(self, wan_interface: str = "ether1") -> DnsSettings | None:
+        """The router's DNS servers and the WAN DHCP client's ``use-peer-dns``.
+        Read-only. None when the backend cannot say or the router did not answer."""
+        return None
 
     # --- reaching one device behind the router (optional capability) ---
 
@@ -1157,6 +1193,22 @@ class MikroTikRouter(Router):
         it). Terse = one command per line, which diffs cleanly."""
         rc, out = self._ssh("/export terse")
         return out if rc == 0 else ""
+
+    def dns_settings(self, wan_interface: str = "ether1") -> DnsSettings | None:
+        # :tostr turns the address arrays into "a;b". as-value is unreliable on
+        # RouterOS 7.22.1, so plain :put lines are parsed.
+        iface = _routeros_quote(wan_interface)
+        rc, out = self._ssh(
+            ':put ("DNS-SERVERS=" . [:tostr [/ip dns get servers]]);'
+            ':put ("DNS-DYNAMIC=" . [:tostr [/ip dns get dynamic-servers]]);'
+            f':local c [/ip dhcp-client find interface={iface}];'
+            ':if ([:len $c] > 0) do={'
+            ':put ("PEERDNS=" . [/ip dhcp-client get [:pick $c 0] use-peer-dns])'
+            '} else={:put "PEERDNS="}')
+        if rc != 0:
+            log.warning("Router DNS settings unavailable (ssh exit %s)", rc)
+            return None
+        return parse_dns_settings(out)
 
     def table_counts(self) -> dict[str, int] | None:
         rc, out = self._ssh(

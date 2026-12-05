@@ -27,10 +27,16 @@
 #   status        what is waiting, disk, Docker, bootloader, SD errors (status.json)
 #   health        after a restart: failed units, containers vs before, DNS,
 #                 tunnel and key services (health.json)
+#   dns-plain     the escape hatch when the local encrypted resolver is down:
+#                 pihole-FTL --config dns.upstreams '["9.9.9.9","149.112.112.112"]'
+#                 (DNS works again; the ISP can see the lookups)
+#   dns-encrypted only if 127.0.0.1:5335 answers a query right now,
+#                 pihole-FTL --config dns.upstreams '["127.0.0.1#5335"]';
+#                 otherwise refused and nothing is changed
 #
 # Output goes to a root-owned folder NetSentry can read but not write, so it can
 # not forge a plan: plan-upgrade.json, plan-kernels.json, status.json,
-# health.json, result.json (the last changing action), busy.json (while
+# health.json, result.json (the last changing action, dns-* included), busy.json (while
 # running), ignored.json (a word refused because another action was running),
 # pre-reboot.json. Every file is written atomically (temp file + rename), 0644.
 # Logs of each run: /var/log/netsentry-maintenance (the newest 20 are kept).
@@ -70,7 +76,7 @@ word=${word# }
 word=${word%% *}
 
 case "$word" in
-    reboot|refresh|upgrade|prune|tidy|kernels-plan|kernels|eeprom|status|health) ;;
+    reboot|refresh|upgrade|prune|tidy|kernels-plan|kernels|eeprom|status|health|dns-plain|dns-encrypted) ;;
     *)
         # The content is never logged: it is not ours to repeat.
         say "ignored an unknown request"
@@ -113,6 +119,11 @@ UNITS = ("netsentry.service", "docker.service", "cloudflared.service",
          "tailscaled.service", "hidwayd.service", "pihole-FTL.service")
 HEALTH_WAIT = float(os.environ.get("NS_MAINT_HEALTH_WAIT", "240"))
 HEALTH_STEP = float(os.environ.get("NS_MAINT_HEALTH_STEP", "10"))
+# Pi-hole's upstreams for the two DNS words: fixed here, never from a request.
+DNS_PLAIN = '["9.9.9.9","149.112.112.112"]'
+DNS_ENCRYPTED = '["127.0.0.1#5335"]'
+DOT_HOST = "127.0.0.1"
+DOT_PORT = int(os.environ.get("NS_MAINT_DOT_PORT", "5335"))
 KEEP_LOGS = 20
 LOG = None
 LOG_PATH = ""
@@ -388,7 +399,7 @@ def failed_units():
     return names
 
 
-def dns_check(server="127.0.0.1", name="deb.debian.org"):
+def dns_check(server="127.0.0.1", name="deb.debian.org", port=53):
     qid = secrets.randbelow(65536)
     query = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0)
     query += b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
@@ -397,7 +408,7 @@ def dns_check(server="127.0.0.1", name="deb.debian.org"):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(3)
         try:
-            s.sendto(query, (server, 53))
+            s.sendto(query, (server, port))
             data, _ = s.recvfrom(2048)
         except OSError:
             continue
@@ -409,7 +420,7 @@ def dns_check(server="127.0.0.1", name="deb.debian.org"):
                 return {"ok": True, "detail": "%s answers via %s" % (name, server)}
             if rid == qid:
                 return {"ok": False, "detail": "%s: no answer (code %d)" % (name, flags & 15)}
-    return {"ok": False, "detail": "the DNS server on %s does not answer" % server}
+    return {"ok": False, "detail": "the DNS server on %s:%d does not answer" % (server, port)}
 
 
 def tunnel_check():
@@ -587,12 +598,33 @@ def do_health(started):
     write_json("health.json", stamp(report, started))
 
 
+def set_upstreams(started, value):
+    rc, out = run(["pihole-FTL", "--config", "dns.upstreams", value], 60)
+    result(started, exit=rc, upstreams=json.loads(value), output=tail(out, 3),
+           error=[] if rc == 0 else tail(out))
+
+
+def do_dns_plain(started):
+    set_upstreams(started, DNS_PLAIN)
+
+
+def do_dns_encrypted(started):
+    check = dns_check(DOT_HOST, port=DOT_PORT)
+    log("encrypted resolver: %s" % check["detail"])
+    if not check["ok"]:
+        # Switching now would leave the whole house without DNS.
+        result(started, exit=None, refused=True, error=[check["detail"]])
+        return
+    set_upstreams(started, DNS_ENCRYPTED)
+
+
 READ_ONLY = {"refresh": "plan-upgrade.json", "kernels-plan": "plan-kernels.json",
              "status": "status.json", "health": "health.json"}
 ACTIONS = {"refresh": do_refresh, "upgrade": do_upgrade, "prune": do_prune,
            "tidy": do_tidy,
            "kernels-plan": do_kernels_plan, "kernels": do_kernels, "eeprom": do_eeprom,
-           "status": do_status, "reboot": do_reboot, "health": do_health}
+           "status": do_status, "reboot": do_reboot, "health": do_health,
+           "dns-plain": do_dns_plain, "dns-encrypted": do_dns_encrypted}
 
 
 def main():

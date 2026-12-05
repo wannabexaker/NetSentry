@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -66,6 +69,10 @@ printf '  VL805_FW: Using bootloader EEPROM\\n     VL805: up to date\\n   CURREN
     "journalctl": """#!/bin/sh
 printf 'mmc0: timeout waiting for hardware interrupt\\nusb 1-1: new device\\n'
 """,
+    "pihole-FTL": """#!/bin/sh
+echo "pihole-FTL $*" >> "$FAKE_CALLS"
+exit 0
+""",
 }
 
 
@@ -90,6 +97,11 @@ def helper(tmp_path: Path):
     env = {"PATH": f"{fake}:/usr/bin:/bin", "NS_MAINT_OUT": str(out),
            "NS_MAINT_LOG": str(logs), "NS_MAINT_LOCK": str(tmp_path / "lock"),
            "NS_MAINT_PYTHON": sys.executable, "NS_MAINT_HEALTH_WAIT": "0"}
+    # The encrypted resolver the dns-encrypted word checks: a free port by default.
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(("127.0.0.1", 0))
+    env["NS_MAINT_DOT_PORT"] = str(probe.getsockname()[1])
+    probe.close()
 
     class Helper:
         def __init__(self) -> None:
@@ -106,6 +118,26 @@ def helper(tmp_path: Path):
 
         def json(self, name: str) -> dict:
             return json.loads((out / name).read_text())
+
+        def resolver(self) -> threading.Thread:
+            """Answer one A query on the dns-encrypted port, like unbound would."""
+            srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            srv.bind(("127.0.0.1", int(env["NS_MAINT_DOT_PORT"])))
+            srv.settimeout(10)
+
+            def serve() -> None:
+                try:
+                    data, addr = srv.recvfrom(512)
+                    qid = struct.unpack(">H", data[:2])[0]
+                    srv.sendto(struct.pack(">HHHHHH", qid, 0x8180, 1, 1, 0, 0), addr)
+                except OSError:
+                    pass
+                finally:
+                    srv.close()
+
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+            return t
 
     return Helper()
 
@@ -227,3 +259,29 @@ def test_a_busy_helper_ignores_the_next_word(helper) -> None:
     assert helper.json("ignored.json")["action"] == "status"
     assert not (helper.out / "status.json").exists()
     assert not helper.request.exists()
+
+
+def test_dns_plain_sets_the_fixed_public_upstreams(helper) -> None:
+    assert helper.run("dns-plain\n").returncode == 0
+    assert helper.calls() == ('pihole-FTL --config dns.upstreams '
+                              '["9.9.9.9","149.112.112.112"]\n')
+    result = helper.json("result.json")
+    assert result["action"] == "dns-plain" and result["exit"] == 0
+    assert result["upstreams"] == ["9.9.9.9", "149.112.112.112"]
+
+
+def test_dns_encrypted_is_refused_while_the_resolver_is_silent(helper) -> None:
+    helper.run("dns-encrypted")
+    result = helper.json("result.json")
+    assert result["action"] == "dns-encrypted" and result["refused"] is True
+    assert result["exit"] is None and "does not answer" in result["error"][0]
+    assert helper.calls() == ""                              # Pi-hole untouched
+
+
+def test_dns_encrypted_switches_back_when_the_resolver_answers(helper) -> None:
+    t = helper.resolver()
+    helper.run("dns-encrypted")
+    t.join(5)
+    assert helper.calls() == 'pihole-FTL --config dns.upstreams ["127.0.0.1#5335"]\n'
+    result = helper.json("result.json")
+    assert result["exit"] == 0 and result["upstreams"] == ["127.0.0.1#5335"]

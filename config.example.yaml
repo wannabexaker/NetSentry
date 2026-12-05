@@ -239,6 +239,25 @@ plugins:
       # pihole_api: http://127.0.0.1  # Pi-hole v6 web API, for ⛔ Block / ↩️ Unblock
       # cli_pw_path: /etc/pihole/cli_pw  # Pi-hole's CLI password (must be readable)
 
+  - name: dns_privacy                 # /dns: is DNS hidden from the ISP? (docs/DNS_PRIVACY.md)
+    enabled: false                    # needs a local encrypted resolver (e.g. unbound on :5335)
+    config: {}
+      # pihole_toml: /etc/pihole/pihole.toml
+      # encrypted_upstream: "127.0.0.1#5335"   # Pi-hole upstream that counts as encrypted
+      # resolver_host: 127.0.0.1                # the encrypted resolver
+      # resolver_port: 5335
+      # pihole_host: 127.0.0.1                  # Pi-hole's own DNS
+      # pihole_port: 53
+      # test_domain: cloudflare.com             # a DNSSEC-signed name
+      # dnssec_fail_domain: dnssec-failed.org   # must come back SERVFAIL
+      # timeout_s: 2
+      # watch_cron: "*/2 * * * *"               # the watchdog ("" = off)
+      # fail_threshold: 2                       # bad readings in a row before alerting
+      # wan_interface: ether1                   # router WAN DHCP client (read-only check)
+      # helper_dir: /var/lib/netsentry-maintenance   # root helper (dns-plain / dns-encrypted)
+      # helper_wait_s: 20
+      # result_wait_s: 60
+
   - name: health_monitor
     enabled: true
     config:

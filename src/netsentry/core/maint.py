@@ -30,6 +30,8 @@ LABELS: dict[str, str] = {
     "status": "The status check",
     "health": "The health check",
     "reboot": "The restart",
+    "dns-plain": "The switch to unencrypted DNS",
+    "dns-encrypted": "The switch back to encrypted DNS",
 }
 
 # busy.json older than this is a leftover (the helper's own limit is 70 min).
