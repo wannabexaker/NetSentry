@@ -6,23 +6,41 @@ router. The one call that matters is ``cycle``: the plug switches off and
 network (and with it NetSentry's connection to the plug) may be gone meanwhile.
 
 Only plain ``http://<address>[:port]`` targets are accepted, and only the fixed
-RPC paths below are ever requested.
+RPC paths below (and ``/shelly``, the plug's always-open identity page) are
+ever requested.
+
+A plug with a password (firmware 2.x "local authentication") answers 401 with a
+``WWW-Authenticate: Digest ... algorithm=SHA-256`` challenge. When the client
+was given the password it answers the challenge (user ``admin``, realm = the
+device id, qop ``auth``) and repeats the request once; without one it says
+plainly that the plug has a password NetSentry does not know. The password, its
+ha1 and the Authorization header never reach a log line or an error message.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
 _BASE_RE = re.compile(r"^http://[A-Za-z0-9.-]{1,253}(:\d{1,5})?$")
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_CHALLENGE_RE = re.compile(r'(\w+)\s*=\s*(?:"([^"]*)"|([^\s,]+))')
+
+USER = "admin"                  # the only user a Gen2+ Shelly has
 
 
 class PlugError(Exception):
     """The plug could not be reached or refused; the message is fit to show."""
+
+
+class PlugAuthError(PlugError):
+    """The plug wants a password NetSentry does not have (or not this one)."""
 
 
 @dataclass(frozen=True)
@@ -37,14 +55,54 @@ class PlugState:
         return self.after_power_cut in ("on", "restore_last")
 
 
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def password_ha1(device_id: str, password: str) -> str:
+    """What ``Shelly.SetAuth`` stores: sha256("admin:<device id>:<password>")."""
+    return _sha256(f"{USER}:{device_id}:{password}")
+
+
+def parse_challenge(header: str) -> dict[str, str]:
+    """The fields of a ``WWW-Authenticate: Digest ...`` header ({} if not digest)."""
+    scheme, _, rest = (header or "").strip().partition(" ")
+    if scheme.lower() != "digest":
+        return {}
+    return {key.lower(): quoted if quoted else bare
+            for key, quoted, bare in _CHALLENGE_RE.findall(rest)}
+
+
+def digest_authorization(challenge: dict[str, str], password: str, method: str,
+                         uri: str, cnonce: str, nc: int = 1) -> str:
+    """The ``Authorization`` header answering a Shelly digest challenge.
+
+    Shelly's documented scheme: ha1 = sha256(admin:realm:password),
+    ha2 = sha256(METHOD:uri), response = sha256(ha1:nonce:nc:cnonce:auth:ha2).
+    """
+    realm, nonce = challenge.get("realm", ""), challenge.get("nonce", "")
+    nc_hex = f"{nc:08x}"
+    ha1 = _sha256(f"{USER}:{realm}:{password}")
+    ha2 = _sha256(f"{method}:{uri}")
+    response = _sha256(f"{ha1}:{nonce}:{nc_hex}:{cnonce}:auth:{ha2}")
+    return (f'Digest username="{USER}", realm="{realm}", nonce="{nonce}", '
+            f'uri="{uri}", algorithm=SHA-256, response="{response}", qop=auth, '
+            f'nc={nc_hex}, cnonce="{cnonce}"')
+
+
 class ShellyPlug:
-    def __init__(self, base_url: str, switch: int = 0, timeout: float = 6.0) -> None:
+    def __init__(self, base_url: str, switch: int = 0, timeout: float = 6.0,
+                 password: str | None = None) -> None:
         base_url = base_url.rstrip("/")
         if not _BASE_RE.fullmatch(base_url):
             raise PlugError(f"not a plain http://address[:port] plug address: {base_url!r}")
         self._base = base_url
         self._switch = int(switch)
         self._timeout = timeout
+        self._password = password or None
+
+    def __repr__(self) -> str:                  # never the password
+        return f"ShellyPlug({self._base!r}, switch={self._switch})"
 
     def state(self) -> PlugState:
         status = self._rpc("Switch.GetStatus")
@@ -69,25 +127,107 @@ class ShellyPlug:
         self._rpc("Switch.SetConfig",
                   config=json.dumps({"initial_state": "on"}, separators=(",", ":")))
 
-    def _rpc(self, method: str, **params: str) -> dict:
+    # ─── who the plug is, and its password ──────────────────────
+
+    def device_info(self) -> dict:
+        """The plug's identity page (``/shelly``, open even with a password):
+        ``id`` (the digest realm) and ``auth_en`` among others."""
+        return self._get(f"{self._base}/shelly", authenticate=False)
+
+    def set_password(self, device_id: str, password: str) -> None:
+        """Turn local authentication on; only the ha1 travels, not the password."""
+        device_id = self.checked_device_id(device_id)
+        self._rpc("Shelly.SetAuth", with_switch=False, user=json.dumps(USER),
+                  realm=json.dumps(device_id),
+                  ha1=json.dumps(password_ha1(device_id, password)))
+
+    def remove_password(self, device_id: str) -> None:
+        """Turn local authentication off (sent with the current password, if any)."""
+        device_id = self.checked_device_id(device_id)
+        self._rpc("Shelly.SetAuth", with_switch=False, user=json.dumps(USER),
+                  realm=json.dumps(device_id), ha1="null")
+
+    def answers_without_password(self) -> bool:
+        """Does the plug obey a request that carries no password?"""
+        try:
+            self._rpc("Sys.GetConfig", with_switch=False, authenticate=False)
+        except PlugAuthError:
+            return False
+        return True
+
+    def password_works(self) -> bool:
+        """Does a request with the password this client holds go through?"""
+        if not self._password:
+            return False
+        try:
+            self._rpc("Sys.GetConfig", with_switch=False)
+        except PlugAuthError:
+            return False
+        return True
+
+    @staticmethod
+    def checked_device_id(device_id) -> str:
+        device_id = str(device_id or "")
+        if not _DEVICE_ID_RE.fullmatch(device_id):
+            raise PlugError("the plug did not say who it is (no usable device id)")
+        return device_id
+
+    # ─── HTTP ───────────────────────────────────────────────────
+
+    def _rpc(self, method: str, *, with_switch: bool = True, authenticate: bool = True,
+             **params: str) -> dict:
         # The plug does not read "+" as a space, so a query written the usual
         # form-encoded way reaches it damaged: percent-encode everything.
-        query = urllib.parse.urlencode({"id": self._switch, **params},
-                                       quote_via=urllib.parse.quote)
-        url = f"{self._base}/rpc/{method}?{query}"
+        fields: dict = {"id": self._switch} if with_switch else {}
+        fields.update(params)
+        query = urllib.parse.urlencode(fields, quote_via=urllib.parse.quote)
+        url = f"{self._base}/rpc/{method}" + (f"?{query}" if query else "")
+        return self._get(url, authenticate=authenticate)
+
+    def _get(self, url: str, *, authenticate: bool = True) -> dict:
         try:
-            with urllib.request.urlopen(url, timeout=self._timeout) as r:  # nosec B310 - http only, see _BASE_RE
-                data = json.loads(r.read().decode("utf-8", "replace"))
+            try:
+                data = self._fetch(urllib.request.Request(url))
+            except urllib.error.HTTPError as e:
+                if e.code != 401:
+                    raise
+                data = self._fetch(self._answer_challenge(url, e, authenticate))
+        except PlugError:
+            raise
         except urllib.error.HTTPError as e:
             if e.code == 401:
-                raise PlugError("the plug asks for a password — NetSentry only talks to a "
-                                "plug without one (it sits on your own network)") from e
+                raise PlugAuthError("the plug did not accept NetSentry's password") from None
             raise PlugError(f"the plug answered HTTP {e.code}") from e
         except (urllib.error.URLError, OSError) as e:
             raise PlugError(f"the plug did not answer ({getattr(e, 'reason', e)})") from e
         except ValueError as e:
             raise PlugError("the plug's answer was not understood — is it a Shelly "
                             "Gen2/Gen3/Plus device?") from e
+        if data is None:            # Shelly.SetAuth answers a bare null
+            return {}
         if not isinstance(data, dict):
             raise PlugError("the plug's answer was not understood")
         return data
+
+    def _answer_challenge(self, url: str, refused: urllib.error.HTTPError,
+                          authenticate: bool) -> urllib.request.Request:
+        """The same request again, with the digest answer to the plug's 401."""
+        if not authenticate:
+            raise PlugAuthError("the plug asked for a password")
+        if not self._password:
+            raise PlugAuthError("the plug has a password; NetSentry does not know it")
+        header = refused.headers.get("WWW-Authenticate", "") if refused.headers else ""
+        challenge = parse_challenge(header)
+        if not challenge.get("nonce"):
+            raise PlugAuthError("the plug asked for a password in a way NetSentry "
+                                "does not understand")
+        split = urllib.parse.urlsplit(url)
+        uri = split.path + (f"?{split.query}" if split.query else "")
+        request = urllib.request.Request(url)
+        request.add_unredirected_header("Authorization", digest_authorization(
+            challenge, self._password, "GET", uri, secrets.token_hex(8)))
+        return request
+
+    def _fetch(self, request: urllib.request.Request):
+        with urllib.request.urlopen(request, timeout=self._timeout) as r:  # nosec B310 - http only, see _BASE_RE
+            return json.loads(r.read().decode("utf-8", "replace"))

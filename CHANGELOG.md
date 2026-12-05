@@ -2,6 +2,30 @@
 
 All notable changes to NetSentry.
 
+## [0.40.0] — 2026-12-05
+
+### Added
+
+- **A password for the ISP-router plug** (`power`): `/restart` → `🌐 Internet
+  router (smart plug)` shows `Plug password: on / off`, and with it off a
+  `🔑 Protect the plug with a password` button. After a confirmation NetSentry
+  makes up a password, keeps it in the vault (`SHELLY_PASSWORD`), turns on the
+  plug's local authentication with `Shelly.SetAuth` (ha1 only), checks that a
+  request without it is refused and one with it works, and shows it once with
+  a "hide" button. A failed `SetAuth` removes the vault key; a failed check
+  turns authentication off again and removes the key.
+- `core/shelly.py` answers a Gen2+/Gen3 digest challenge (401, SHA-256, qop
+  `auth`, user `admin`) when the vault holds `SHELLY_PASSWORD`, and repeats the
+  request once; `device_info()` (`/shelly`), `set_password()`,
+  `remove_password()`, `answers_without_password()`, `password_works()`.
+  Stdlib only; the password, ha1 and Authorization header are never logged.
+
+### Changed
+
+- A plug with a password NetSentry does not have is reported as "the plug has
+  a password; NetSentry does not know it" (was "NetSentry only talks to a plug
+  without one"); a wrong one as "the plug did not accept NetSentry's password".
+
 ## [0.39.0] — 2026-12-05
 
 ### Added

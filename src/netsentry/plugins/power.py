@@ -15,6 +15,12 @@ happens. When NetSentry comes back after a restart it requested, it says so.
     its power goes through a Shelly smart plug: the plug switches off and
     switches *itself* back on a few seconds later. The button only appears when
     ``isp_plug`` is configured, and it first shows what the plug reports.
+    A plug without a password (anyone on its WiFi can switch it) gets a
+    "🔑 Protect the plug with a password" button: NetSentry makes up a random
+    password, keeps it in its encrypted vault (``SHELLY_PASSWORD``), turns on the
+    plug's local authentication, checks that it took, and shows the password
+    once. With the key in the vault every plug request answers the plug's digest
+    challenge; without it a plug that has a password is reported as such.
 
 A Pi restart is refused while the maintenance helper is busy (an upgrade
 must not be cut off). The helper records which containers and services were
@@ -38,6 +44,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import signal
 import threading
 import time
@@ -55,6 +62,8 @@ _TARGETS = {
     "pi": ("🖥 Raspberry Pi", "The whole Pi reboots (Pi-hole too): DNS and monitoring "
                              "are down for 1–2 minutes."),
 }
+
+PLUG_PASSWORD_KEY = "SHELLY_PASSWORD"  # nosec B105 - vault key name; absent = no plug password
 
 
 class PowerPlugin(Plugin):
@@ -126,12 +135,13 @@ class PowerPlugin(Plugin):
                    "Pick what to restart — you'll be asked to confirm.", rows)
 
     def _show(self, chat_id: int, message_id: int | None, text: str,
-              buttons: list) -> None:
+              buttons: list, *, html: bool = False) -> None:
         edit = getattr(self.notifier, "edit_message", None)
+        extra = {"html": True} if html else {}
         if message_id is not None and edit:
-            edit(chat_id, message_id, text, buttons=buttons)
+            edit(chat_id, message_id, text, buttons=buttons, **extra)
         else:
-            self.notifier.send_to(chat_id, text, buttons=buttons or None)
+            self.notifier.send_to(chat_id, text, buttons=buttons or None, **extra)
 
     # ─── actions ─────────────────────────────────────────────────
 
@@ -173,12 +183,28 @@ class PowerPlugin(Plugin):
     # ─── the ISP router, through its smart plug ──────────────────
 
     def _isp_callback(self, step: str, chat_id: int, message_id: int, ack) -> None:
-        # power:isp:look | power:isp:go | power:isp:on | power:isp:fix
+        # power:isp:look | go | on | fix | lock (asks) | lockgo (does) | saved
         try:
             plug = self._plug()
             if step == "go":
                 ack("Switching the power off…")
                 self._show(chat_id, message_id, self._isp_restart(plug, chat_id), [])
+                return
+            if step == "lock":
+                ack()
+                self._show(chat_id, message_id, *self._protect_question())
+                return
+            if step == "lockgo":
+                ack("Setting a password…")
+                text, rows = self._protect(plug, chat_id)
+                self._show(chat_id, message_id, text, rows, html=True)
+                return
+            if step == "saved":                 # the password leaves the chat
+                ack()
+                self._show(chat_id, message_id,
+                           f"{ui.OK} The plug has a password. NetSentry keeps it in its "
+                           "encrypted vault.", [[ui.button(
+                               "⬅ Back", f"{self.ctx.name}:isp:look")]])
                 return
             if step == "on":
                 plug.turn_on()
@@ -188,7 +214,8 @@ class PowerPlugin(Plugin):
                 ack("Done")
             else:
                 ack()
-            text, rows = self._isp_screen(plug.state())
+            locked = self._plug_has_password(plug)
+            text, rows = self._isp_screen(plug.state(), locked)
         except PlugError as e:
             ack("Plug not reachable")
             text, rows = (ui.title("🌐", "Internet router (smart plug)") + "\n"
@@ -197,10 +224,12 @@ class PowerPlugin(Plugin):
                               {"text": "⬅ Back", "callback_data": f"{self.ctx.name}:menu"}]]
         self._show(chat_id, message_id, text, rows)
 
-    def _plug(self) -> ShellyPlug:
+    def _plug(self, password: str | None = None) -> ShellyPlug:
         """The plug, reached directly or through one forward on the router."""
+        password = password or self._plug_password()
         if not self._plug_via_port:
-            return ShellyPlug(f"http://{self._plug_host}", self._plug_switch)
+            return ShellyPlug(f"http://{self._plug_host}", self._plug_switch,
+                              password=password)
         router_host = str(getattr(self.router, "host", "") or "")
         result = self.router.port_forward_ensure(
             "isp-plug", _own_address_towards(router_host), self._plug_via_port,
@@ -213,13 +242,32 @@ class PowerPlugin(Plugin):
             if self.ctx.events:                 # our own change: not a tamper alarm
                 self.ctx.events.publish("router.config.expected_change",
                                         {"source": self.ctx.name, "what": "plug forward"})
-        return ShellyPlug(f"http://{router_host}:{self._plug_via_port}", self._plug_switch)
+        return ShellyPlug(f"http://{router_host}:{self._plug_via_port}", self._plug_switch,
+                          password=password)
 
-    def _isp_screen(self, state: PlugState) -> tuple[str, list]:
+    def _plug_password(self) -> str | None:
+        try:
+            value = self.vault.get(PLUG_PASSWORD_KEY)
+        except Exception:
+            self.log.exception("could not read the plug password from the vault")
+            return None
+        return value if isinstance(value, str) and value else None
+
+    def _plug_has_password(self, plug: ShellyPlug) -> bool | None:
+        """``auth_en`` from the plug's identity page; None when it doesn't say."""
+        try:
+            value = plug.device_info().get("auth_en")
+        except PlugError:
+            return None
+        return value if isinstance(value, bool) else None
+
+    def _isp_screen(self, state: PlugState, locked: bool | None = None) -> tuple[str, list]:
         name = self.ctx.name
         lines = [ui.title("🌐", "Internet router (smart plug)",
                           "power on" if state.on else "power off"),
                  "The plug answers."]
+        if locked is not None:
+            lines.append(f"Plug password: {'on' if locked else 'off'}")
         if state.watts is not None:
             lines.append(f"Drawing now: {state.watts:.1f} W")
             if state.on and state.watts < 1.0:
@@ -239,9 +287,102 @@ class PowerPlugin(Plugin):
                          "plug then switches back on by itself. The internet is away "
                          "for 2–4 minutes and NetSentry can only report once it is back.")
             rows.append([{"text": "🔁 Restart it now", "callback_data": f"{name}:isp:go"}])
+        if locked is False:
+            rows.append([{"text": "🔑 Protect the plug with a password",
+                          "callback_data": f"{name}:isp:lock"}])
         rows.append([{"text": "⬅ Back", "callback_data": f"{name}:menu"},
                      {"text": "✖ Cancel", "callback_data": f"{name}:cancel"}])
         return "\n".join(lines), rows
+
+    # ─── a password for the plug ─────────────────────────────────
+
+    def _protect_question(self) -> tuple[str, list]:
+        name = self.ctx.name
+        return ("🔑 Protect the plug with a password?\n"
+                "Right now anyone on the plug's WiFi can switch it, and with it the "
+                "internet router.\n\n"
+                "• Switching it from your own network will need a password.\n"
+                "• NetSentry keeps working: it makes up the password and keeps it "
+                "in its encrypted vault.\n"
+                "• The Shelly app through the Shelly cloud keeps working.\n"
+                "• You see the password once, so you can save it for the plug's own "
+                "web page.",
+                ui.confirm_rows("🔑", "set a password", f"{name}:isp:lockgo",
+                                f"{name}:isp:look"))
+
+    def _protect(self, plug: ShellyPlug, chat_id: int) -> tuple[str, list]:
+        """Give the plug a password; returns the (HTML) result screen.
+
+        Order: vault first, then the plug, then proof that both sides agree. Any
+        failure is undone so the plug and the vault never disagree — except when
+        the plug kept a password it cannot be talked out of: then the vault keeps
+        it too, and the owner sees it, so nobody is locked out.
+        """
+        back = [[ui.button("⬅ Back", f"{self.ctx.name}:isp:look")]]
+        not_set = ui.b(f"{ui.FAILED} Plug password — not set")
+        info = plug.device_info()
+        if info.get("auth_en"):
+            return ui.lines(ui.b(f"{ui.CANCELLED} Plug password — already on"),
+                            "The plug already has a password. Nothing changed."), back
+        device_id = ShellyPlug.checked_device_id(info.get("id"))
+        password = secrets.token_urlsafe(18)
+        locked = self._plug(password)
+        try:
+            self.vault.set(PLUG_PASSWORD_KEY, password)
+        except Exception:
+            self.log.exception("could not store the plug password in the vault")
+            return ui.lines(not_set,
+                            "NetSentry could not save a password in its "
+                            "vault (details are in the log). The plug was not touched "
+                            "and still has no password."), back
+        try:
+            locked.set_password(device_id, password)
+        except PlugError:
+            self.log.exception("Shelly.SetAuth failed")
+            if self._plug_has_password(plug) is not True:
+                self._forget_plug_password()
+                return ui.lines(not_set,
+                                "The plug did not take the password. It "
+                                "still has none; nothing changed."), back
+            # it went through after all (the answer was lost): check it like any other
+        if not self._verified(locked):
+            try:
+                locked.remove_password(device_id)
+            except PlugError:
+                self.log.exception("could not take the plug password off again")
+                self.log.error("The plug may keep the new password; it stays in the vault")
+                return ui.lines(ui.b(f"{ui.ATTENTION} Plug password — check the plug"),
+                                "The plug took a password but NetSentry could not "
+                                "confirm it works, nor take it off again. NetSentry "
+                                "keeps it in its vault; here it is in case you need it "
+                                "for the plug's web page:",
+                                ui.code(password)), back
+            self._forget_plug_password()
+            return ui.lines(not_set,
+                            "The password did not check out, so it was "
+                            "taken off again. The plug has no password, as before."), back
+        self.log.warning("Plug password turned on from chat %s", chat_id)
+        return ui.lines(ui.b(f"{ui.OK} Plug password — on"),
+                        "Local control of the plug now needs this password. Save it "
+                        "for the plug's own web page (user admin):",
+                        ui.code(password),
+                        "It is stored in NetSentry's encrypted vault; this is the only "
+                        "time it is shown."), [[ui.button(
+                            "🙈 Saved it — hide the password", f"{self.ctx.name}:isp:saved")]]
+
+    @staticmethod
+    def _verified(plug: ShellyPlug) -> bool:
+        """A request without the password is refused, one with it goes through."""
+        try:
+            return not plug.answers_without_password() and plug.password_works()
+        except PlugError:
+            return False
+
+    def _forget_plug_password(self) -> None:
+        try:
+            self.vault.delete(PLUG_PASSWORD_KEY)
+        except Exception:
+            self.log.exception("could not remove the plug password from the vault")
 
     def _isp_restart(self, plug: ShellyPlug, chat_id: int) -> str:
         state = plug.state()

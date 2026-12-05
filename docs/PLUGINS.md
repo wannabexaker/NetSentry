@@ -207,9 +207,31 @@ reported when NetSentry is back). "X is back" and "the internet is back" are
 | `isp_plug.via_router_port` | int | — | Set when NetSentry cannot reach the plug directly: the router forwards this port, from the NetSentry host only, to the plug |
 | `maintenance_dir` | string | `/var/lib/netsentry-maintenance` | Where the root helper answers; a Pi restart is refused while it is busy |
 
-The plug must have no password and must be set to power up again after a power
-cut ("restore last" or "on"); the screen checks this and offers to set it. The
-plug stays reachable during the restart because it is the ISP router that loses
+The plug must be set to power up again after a power cut ("restore last" or
+"on"); the screen checks this and offers to set it.
+
+**Plug password.** The screen shows `Plug password: on / off` (from the plug's
+open `/shelly` page, `auth_en`). With it off, anyone on the plug's WiFi can
+switch the plug, so a `🔑 Protect the plug with a password` button appears.
+After a confirmation it: makes up a random password (`secrets.token_urlsafe(18)`),
+stores it in the vault as `SHELLY_PASSWORD`, calls `Shelly.SetAuth` (user
+`admin`, realm = the device id, only the ha1 is sent), then checks that a
+request without the password is refused and one with it works. The password is
+shown once (tap-to-copy, for the plug's own web page, user `admin`) with a
+`🙈 Saved it — hide the password` button. If `SetAuth` fails the vault key is
+removed again; if the check fails, authentication is turned off again and the
+key removed. Only if the plug keeps a password it cannot be talked out of does
+the key stay in the vault (and the password is shown), so local control is
+never lost. The Shelly cloud app is not affected.
+
+With `SHELLY_PASSWORD` in the vault every plug request answers the plug's
+`401` digest challenge (SHA-256, qop `auth`); without it a plug that has a
+password is reported as "the plug has a password; NetSentry does not know it".
+To use a password you set yourself: `netsentry secret set SHELLY_PASSWORD <password>`,
+then restart NetSentry (the running service keeps the vault it read). The
+password, its ha1 and the Authorization header are never logged.
+
+The plug stays reachable during the restart because it is the ISP router that loses
 power, not your own router. Put the plug where its WiFi does not depend on the
 device it feeds.
 
