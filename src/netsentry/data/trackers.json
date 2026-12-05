@@ -1,0 +1,326 @@
+{
+  "_about": "NetSentry's tracker catalog for /privacy. company -> category -> domain suffixes. A suffix matches itself and every name below it (x.foo.com matches foo.com, notfoo.com does not); the longest matching suffix wins. Categories: telemetry, ads, analytics, crash-reports, fraud-check, device-cloud, push.",
+  "version": 1,
+  "companies": {
+    "Microsoft": {
+      "telemetry": ["events.data.microsoft.com", "vortex.data.microsoft.com",
+                    "vortex-win.data.microsoft.com", "settings-win.data.microsoft.com",
+                    "telemetry.microsoft.com", "pipe.aria.microsoft.com",
+                    "browser.events.data.msn.com", "dc.services.visualstudio.com",
+                    "nexus.officeapps.live.com", "nexusrules.officeapps.live.com"],
+      "crash-reports": ["watson.events.data.microsoft.com", "umwatson.events.data.microsoft.com",
+                        "watson.telemetry.microsoft.com", "watson.microsoft.com"],
+      "analytics": ["clarity.ms", "bat.bing.com"],
+      "ads": ["ads.msn.com", "adnxs.com"],
+      "push": ["notify.windows.com"]
+    },
+    "NVIDIA": {
+      "telemetry": ["telemetry.nvidia.com", "telemetry.gfe.nvidia.com", "events.gfe.nvidia.com"]
+    },
+    "Google": {
+      "analytics": ["google-analytics.com", "analytics.google.com", "googletagmanager.com",
+                    "app-measurement.com"],
+      "ads": ["doubleclick.net", "googlesyndication.com", "googleadservices.com",
+              "adservice.google.com", "googletagservices.com", "admob.com", "2mdn.net",
+              "imasdk.googleapis.com"],
+      "telemetry": ["firebaselogging.googleapis.com", "firebaselogging-pa.googleapis.com"],
+      "crash-reports": ["crashlytics.com", "crashlyticsreports-pa.googleapis.com"],
+      "fraud-check": ["recaptcha.net"],
+      "push": ["mtalk.google.com", "fcm.googleapis.com"]
+    },
+    "Meta": {
+      "analytics": ["graph.facebook.com", "connect.facebook.net"],
+      "ads": ["an.facebook.com"]
+    },
+    "Apple": {
+      "telemetry": ["metrics.icloud.com", "xp.apple.com", "books-analytics-events.apple.com",
+                    "stocks-analytics-events.apple.com", "weather-analytics-events.apple.com",
+                    "notes-analytics-events.apple.com"],
+      "analytics": ["metrics.apple.com", "securemetrics.apple.com"],
+      "ads": ["iadsdk.apple.com", "api-adservices.apple.com"],
+      "push": ["push.apple.com"]
+    },
+    "Amazon": {
+      "telemetry": ["device-metrics-us.amazon.com", "device-metrics-us-2.amazon.com",
+                    "unagi.amazon.com", "unagi-na.amazon.com", "fls-na.amazon.com",
+                    "fls-eu.amazon.com"],
+      "ads": ["amazon-adsystem.com"]
+    },
+    "Samsung": {
+      "ads": ["samsungads.com"],
+      "analytics": ["samsungacr.com"],
+      "telemetry": ["samsungcloudsolution.com", "samsungcloudsolution.net"],
+      "device-cloud": ["samsungosp.com", "samsungiotcloud.com", "smartthings.com"]
+    },
+    "Xiaomi": {
+      "telemetry": ["tracking.miui.com", "tracking.intl.miui.com"],
+      "analytics": ["mistat.xiaomi.com", "mistat.intl.xiaomi.com"],
+      "ads": ["ad.xiaomi.com", "ad.intl.xiaomi.com"],
+      "device-cloud": ["io.mi.com"]
+    },
+    "OnePlus": {
+      "telemetry": ["open.oneplus.net"]
+    },
+    "Tuya": {
+      "device-cloud": ["tuyaeu.com", "tuyaus.com", "tuyacn.com", "tuyain.com"]
+    },
+    "Aqara": {
+      "device-cloud": ["aqara.com", "aqara.cn"]
+    },
+    "TCL": {
+      "device-cloud": ["tclclouds.com"]
+    },
+    "Tencent": {
+      "device-cloud": ["tencentdevices.com"],
+      "crash-reports": ["bugly.qq.com"]
+    },
+    "eWeLink (Sonoff)": {
+      "device-cloud": ["coolkit.cc"]
+    },
+    "TP-Link": {
+      "device-cloud": ["tplinkcloud.com"]
+    },
+    "Philips Hue": {
+      "device-cloud": ["meethue.com"]
+    },
+    "Broadlink": {
+      "device-cloud": ["ibroadlink.com"]
+    },
+    "Hikvision / EZVIZ": {
+      "device-cloud": ["hik-connect.com", "ezvizlife.com"]
+    },
+    "Dahua / Imou": {
+      "device-cloud": ["easy4ip.com"]
+    },
+    "Ecovacs": {
+      "device-cloud": ["ecouser.net"]
+    },
+    "Roku": {
+      "telemetry": ["logs.roku.com"],
+      "ads": ["ads.roku.com"]
+    },
+    "LG": {
+      "ads": ["lgsmartad.com"]
+    },
+    "Alphonso (TV viewing data)": {
+      "analytics": ["alphonso.tv"]
+    },
+    "Samba TV (TV viewing data)": {
+      "analytics": ["samba.tv"]
+    },
+    "Sentry": {
+      "crash-reports": ["sentry.io"]
+    },
+    "Bugsnag": {
+      "crash-reports": ["bugsnag.com"]
+    },
+    "Instabug": {
+      "crash-reports": ["instabug.com"]
+    },
+    "Raygun": {
+      "crash-reports": ["raygun.io"]
+    },
+    "Rollbar": {
+      "crash-reports": ["rollbar.com"]
+    },
+    "Datadog": {
+      "telemetry": ["datadoghq.com", "datadoghq.eu", "browser-intake-datadoghq.com",
+                    "browser-intake-datadoghq.eu"]
+    },
+    "New Relic": {
+      "analytics": ["nr-data.net", "js-agent.newrelic.com"]
+    },
+    "Mixpanel": {
+      "analytics": ["mixpanel.com", "mxpnl.com"]
+    },
+    "Segment": {
+      "analytics": ["segment.io", "segment.com"]
+    },
+    "Amplitude": {
+      "analytics": ["amplitude.com"]
+    },
+    "AppsFlyer": {
+      "analytics": ["appsflyer.com", "appsflyersdk.com"]
+    },
+    "Adjust": {
+      "analytics": ["adjust.com"]
+    },
+    "Branch": {
+      "analytics": ["branch.io"]
+    },
+    "Kochava": {
+      "analytics": ["kochava.com"]
+    },
+    "Singular": {
+      "analytics": ["singular.net"]
+    },
+    "Flurry": {
+      "analytics": ["flurry.com"]
+    },
+    "Leanplum": {
+      "analytics": ["leanplum.com"]
+    },
+    "CleverTap": {
+      "analytics": ["clevertap-prod.com"]
+    },
+    "Heap": {
+      "analytics": ["heapanalytics.com"]
+    },
+    "FullStory": {
+      "analytics": ["fullstory.com"]
+    },
+    "LogRocket": {
+      "analytics": ["lr-ingest.io"]
+    },
+    "Hotjar": {
+      "analytics": ["hotjar.com", "hotjar.io"]
+    },
+    "Mouseflow": {
+      "analytics": ["mouseflow.com"]
+    },
+    "Crazy Egg": {
+      "analytics": ["crazyegg.com"]
+    },
+    "Optimizely": {
+      "analytics": ["optimizely.com"]
+    },
+    "Pendo": {
+      "analytics": ["pendo.io"]
+    },
+    "Plausible": {
+      "analytics": ["plausible.io"]
+    },
+    "Comscore": {
+      "analytics": ["scorecardresearch.com"]
+    },
+    "Quantcast": {
+      "analytics": ["quantserve.com"]
+    },
+    "Cloudflare": {
+      "analytics": ["cloudflareinsights.com"],
+      "fraud-check": ["challenges.cloudflare.com"]
+    },
+    "OneSignal": {
+      "push": ["onesignal.com"]
+    },
+    "Braze": {
+      "push": ["braze.com", "braze.eu"]
+    },
+    "Airship": {
+      "push": ["urbanairship.com"]
+    },
+    "Pushwoosh": {
+      "push": ["pushwoosh.com"]
+    },
+    "Brave": {
+      "telemetry": ["p3a.brave.com", "p3a-json.brave.com", "usage-ping.brave.com"]
+    },
+    "Mozilla": {
+      "telemetry": ["telemetry.mozilla.org"],
+      "crash-reports": ["crash-reports.mozilla.com"],
+      "push": ["push.services.mozilla.com"]
+    },
+    "Adobe": {
+      "analytics": ["omtrdc.net", "demdex.net", "2o7.net"],
+      "ads": ["everesttech.net"]
+    },
+    "TikTok / ByteDance": {
+      "analytics": ["analytics.tiktok.com", "business-api.tiktok.com"],
+      "ads": ["pangleglobal.com"]
+    },
+    "X (Twitter)": {
+      "ads": ["ads-twitter.com"],
+      "analytics": ["analytics.twitter.com"]
+    },
+    "LinkedIn": {
+      "analytics": ["px.ads.linkedin.com", "snap.licdn.com"]
+    },
+    "Pinterest": {
+      "analytics": ["ct.pinterest.com"]
+    },
+    "Snap": {
+      "analytics": ["tr.snapchat.com"]
+    },
+    "Yandex": {
+      "analytics": ["mc.yandex.ru", "mc.yandex.com", "appmetrica.yandex.net"],
+      "ads": ["an.yandex.ru"]
+    },
+    "Unity": {
+      "ads": ["unityads.unity3d.com"],
+      "analytics": ["cdp.cloud.unity3d.com"],
+      "telemetry": ["perf-events.cloud.unity3d.com"]
+    },
+    "ironSource": {
+      "ads": ["supersonicads.com", "ironsrc.mobi"]
+    },
+    "AppLovin": {
+      "ads": ["applovin.com", "applvn.com"]
+    },
+    "Vungle": {
+      "ads": ["vungle.com"]
+    },
+    "Chartboost": {
+      "ads": ["chartboost.com"]
+    },
+    "InMobi": {
+      "ads": ["inmobi.com"]
+    },
+    "Criteo": {
+      "ads": ["criteo.com", "criteo.net"]
+    },
+    "Taboola": {
+      "ads": ["taboola.com"]
+    },
+    "Outbrain": {
+      "ads": ["outbrain.com"]
+    },
+    "PubMatic": {
+      "ads": ["pubmatic.com"]
+    },
+    "Magnite (Rubicon)": {
+      "ads": ["rubiconproject.com"]
+    },
+    "OpenX": {
+      "ads": ["openx.net"]
+    },
+    "Spotify": {
+      "ads": ["adeventtracker.spotify.com", "ads-fa.spotify.com"],
+      "analytics": ["analytics.spotify.com"],
+      "telemetry": ["log.spotify.com"],
+      "crash-reports": ["crashdump.spotify.com"]
+    },
+    "Epic Games": {
+      "telemetry": ["datarouter.ol.epicgames.com"]
+    },
+    "HUMAN (PerimeterX)": {
+      "fraud-check": ["perimeterx.net", "px-cdn.net", "px-cloud.net", "protechts.net"]
+    },
+    "LexisNexis ThreatMetrix": {
+      "fraud-check": ["online-metrix.net"]
+    },
+    "hCaptcha": {
+      "fraud-check": ["hcaptcha.com"]
+    },
+    "Arkose Labs": {
+      "fraud-check": ["arkoselabs.com", "funcaptcha.com"]
+    },
+    "DataDome": {
+      "fraud-check": ["captcha-delivery.com"]
+    },
+    "Clerk": {
+      "fraud-check": ["protect.clerk.com"]
+    },
+    "Kount": {
+      "fraud-check": ["kaxsdc.com"]
+    },
+    "TransUnion iovation": {
+      "fraud-check": ["iesnare.com"]
+    },
+    "Forter": {
+      "fraud-check": ["forter.com"]
+    },
+    "Fingerprint": {
+      "fraud-check": ["fpjs.io", "fpcdn.io"]
+    }
+  }
+}

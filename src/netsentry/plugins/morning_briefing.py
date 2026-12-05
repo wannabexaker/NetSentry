@@ -137,6 +137,15 @@ class MorningBriefingPlugin(Plugin):
                     lines.append(line)
             except Exception:
                 self.log.exception("site summary failed")
+        # And who called home yesterday, when the privacy map runs.
+        privacy = ui.plugin_named(self.ctx, "privacy")
+        if privacy is not None:
+            try:
+                line = privacy.summary_line()
+                if line:
+                    lines.append(line)
+            except Exception:
+                self.log.exception("privacy summary failed")
 
         buttons = ui.rows(
             ([ui.button("🩺 Full check", "self_check:full")] if checker is not None else [])

@@ -343,6 +343,21 @@ shown again instead of acted on.
   config: {}
 ```
 
+## `hidway_ops`
+
+`/hidway`: HIDway's paired PCs (online, ARMED, address, last seen, version), the target PC, who is in control, unknown keys (show only) and HIDway updates, with buttons to request an update (or to install waiting service files) and to answer the "update now / later" question. Files with a schema other than 1 are refused. Reads `/run/hidway/devices.json` and `/opt/hidway/update.json`; writes one-line files only into `/var/lib/hidway/inbox`. The service user must be in group `hidway-ops` and the inbox must be in the unit's `ReadWritePaths`. Guide: [HIDWAY_OPS.md](HIDWAY_OPS.md).
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `devices_path` | string | `/run/hidway/devices.json` | Missing = relay down |
+| `update_path` | string | `/opt/hidway/update.json` | |
+| `inbox_dir` | string | `/var/lib/hidway/inbox` | The only place written; refused if it is a symlink or not a directory |
+| `poll_seconds` | number | `3` | 2–30; files are parsed only when mtime/size change |
+| `who` | string | `telegram:owner` | Must start with `telegram:` and match `^[A-Za-z0-9._:@-]{1,48}$`; never a username or chat id |
+| `alert_unknown_keys` | bool | `true` | One alert per new fingerprint |
+| `alert_relay_down` | bool | `true` | "Relay stopped" / "back" |
+| `down_grace_s` | number | `60` | How long devices.json may be missing before "stopped" |
+
 ## `remote_keyboard`
 
 The dashboard's **Remote** tab: type, press special keys and use a touchpad
@@ -495,6 +510,49 @@ never dropped); "nobody asked, rule removed" is `info`.
 | `trace_days` | int | `7` | A trace gives up and removes its rule after this |
 | `pihole_api` | string | `http://127.0.0.1` | Pi-hole v6 web API base URL (block / unblock) |
 | `cli_pw_path` | string | `/etc/pihole/cli_pw` | Pi-hole's CLI password file; NetSentry's user must be able to read it |
+
+## `privacy`
+
+`/privacy`: which devices call home, to whom, when and how much was blocked
+(guide: [Privacy map](PRIVACY.md)). The job `privacy.collect` (`*/15 * * * *`)
+opens `ftl_db_path` read-only (`file:…?mode=ro`, 5 s busy timeout) and reads
+`id, timestamp, status, domain, client` from FTL's `queries` (table in v5, view
+in v6) after the stored cursor (`id`; the first run, or a database whose
+highest id is below the cursor, starts from a timestamp: now − 24 h / the
+cursor's). At most `max_rows_per_run` rows per run; the cursor moves to the last
+row read, so the rest follows next run. Status 1, 4–11, 15, 16, 18 count as
+blocked. Each lookup is classified (`core/telemetry.py`): our list (`our_list.json`,
+longest matching suffix; `fine` = not counted, `tracker` = counted under the
+marked name) → the catalog `src/netsentry/data/trackers.json` (company →
+category → suffixes, longest label-boundary suffix wins) → blocked and unknown
+= "blocked by lists" under its registrable domain (last two labels, three for
+`co.uk`, `com.gr` and similar) → otherwise not counted. Device key = MAC when
+the IP is in the router's DHCP leases or ARP table (re-read at most every 10
+minutes), else the IP; name = lan_scanner tag → DHCP comment → DHCP host name →
+threat_detector's names → IP; `router_addresses` read "Router (on behalf of
+devices)". `127.0.0.1`, `::1` and `ignore_clients` are skipped.
+
+Stored in `privacy.json` (mode 0600): `days` → device → company →
+`{cat, n, b, h[24], first, last, d{domain: n} (top 15)}`, `devices` (last IP,
+MAC, name, last seen), `cursor`, `last_run`. Days older than `keep_days` and
+devices not seen for that long are dropped every run. Screens (HTML, every
+callback ≤ 64 bytes; long arguments travel as an in-memory `#ref`): home with
+Today / 7 / 30 days and up to 12 devices per page, device (per company:
+category, calls, % blocked, 24-hour sparkline, first/last seen; top 8 names
+with `🚩/✅`), companies, one company, mark (the name or its registrable domain
+as 🚩 tracker / ✅ fine, or off the list), our list (remove buttons), how it
+works. A ✅ mark also subtracts the name's stored calls from past totals when
+shown. `/health`: `Privacy map: Pi-hole DB readable`, `Privacy map: collector
+ran in the last hour`. `summary_line()` gives the morning briefing one line
+about yesterday.
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `ftl_db_path` | string | `/etc/pihole/pihole-FTL.db` | Pi-hole FTL database, read-only |
+| `keep_days` | int | `30` | Daily totals kept, 1–365 |
+| `ignore_clients` | list | `[]` | Client addresses not counted (`127.0.0.1`, `::1` always) |
+| `router_addresses` | list | `[]` | The router's own addresses, shown as "Router (on behalf of devices)" |
+| `max_rows_per_run` | int | `200000` | Pi-hole rows read per run at most (min 1000) |
 
 ## `dns_privacy`
 
@@ -734,7 +792,7 @@ Sends a daily router, internet, WiFi, Pi-hole, and traffic digest. No command.
 Config: `cron` (`string`, default `0 8 * * *`), `overnight_start_hour`
 (`int`, default `20`), and `ftl_db_path` (`string`, default
 `/etc/pihole/pihole-FTL.db`). No state file. Its last lines are the self-check
-summary and, with `site_watch` loaded, the sites line; the `🩺 Full check` and `📊 Network now` buttons sit under it.
+summary and, with `site_watch` / `privacy` loaded, the sites line and yesterday's calls home; the `🩺 Full check` and `📊 Network now` buttons sit under it.
 
 ## `channel_scan`
 

@@ -2,6 +2,51 @@
 
 All notable changes to NetSentry.
 
+## [0.41.0] — 2026-12-05
+
+### Added
+
+- **Privacy map** (`privacy`, `/privacy`, under Security in `/menu`): which
+  devices call home, to which companies, at which hours, how often and how
+  much Pi-hole blocked. A job `privacy.collect` (every 15 minutes) reads the
+  new rows of Pi-hole's query database read-only, after a stored cursor
+  (first run: the last 24 hours; at most `max_rows_per_run` rows per run, the
+  rest next run), and keeps **daily totals only** — per day, device (MAC from
+  the DHCP leases / ARP, else the IP) and company: calls, blocked, calls per
+  hour, first/last seen, top 15 names — for `keep_days` (30). State file mode
+  0600. Screens: devices by calls home (Today / 7 / 30 days), a device's
+  companies with a 24-hour sparkline, companies across the house, "how this
+  works". Lookups from `router_addresses` read "Router (on behalf of
+  devices)".
+- **Tracker catalog** `src/netsentry/data/trackers.json`: 204 domain suffixes
+  of 91 companies in seven categories (telemetry, ads, analytics, crash
+  reports, fingerprinting / fraud check, device cloud, push). Longest
+  label-boundary suffix wins; a blocked name not in it counts as "blocked by
+  lists" under its registrable domain.
+- **Our list**: `🚩/✅` buttons on every listed name mark it (or its whole
+  domain) as a tracker or as fine; our list wins over the catalog, ✅ also
+  takes the name out of what was already counted. `📋 Our list` shows the
+  entries with remove buttons.
+- `/health`: `Privacy map: Pi-hole DB readable`, `Privacy map: collector ran in
+  the last hour`. The morning briefing gets one line about yesterday's calls
+  home. Guide: [docs/PRIVACY.md](docs/PRIVACY.md).
+- **HIDway from the phone** (`hidway_ops`, `/hidway`): HIDway's paired PCs
+  (🟢/⚪ online, 🎮 ARMED, address, last seen, version), the target PC, who is
+  in control, unknown keys (show only) and the update state, using the
+  HIDway+ file contract. `⬆️ Update to <release>` (or `⬆️ Install HIDway
+  service files` when only service files are waiting), after a confirmation,
+  and `✅ Update now` / `⏸ Later` write one line into HIDway's inbox; before
+  answering, NetSentry re-reads `update.json` and writes nothing if that
+  request is no longer open. Files with a schema other than 1 are refused. A
+  watcher sends one prompt when the ARMED PC is asked, one message per
+  outcome, one alert per unknown key, and "relay stopped / back" after
+  `down_grace_s`. No sudo, no relay restarts, nothing written outside the
+  inbox; every file value is coerced and HTML-escaped. The unit gets
+  `ReadWritePaths=-/var/lib/hidway/inbox`. Guide:
+  [docs/HIDWAY_OPS.md](docs/HIDWAY_OPS.md).
+- `core/jsonstore.write_json` takes an optional `mode` (the file is created
+  with it before it replaces the old one) and `indent`.
+
 ## [0.40.0] — 2026-12-05
 
 ### Added

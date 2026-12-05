@@ -50,10 +50,26 @@ def read_json(path: Path | str, default: Any) -> Any:
     return data
 
 
-def write_json(path: Path | str, data: Any) -> None:
-    """Write ``data`` to ``path`` so a reader sees the old or the new file, never half."""
+def write_json(path: Path | str, data: Any, *, mode: int | None = None,
+               indent: int | None = 2) -> None:
+    """Write ``data`` to ``path`` so a reader sees the old or the new file, never half.
+
+    ``mode`` (e.g. ``0o600``) is set on the new file before it replaces the old
+    one, so the content is never readable with wider permissions.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    text = json.dumps(data, indent=indent, ensure_ascii=False)
+    if mode is None:
+        tmp.write_text(text, encoding="utf-8")
+    else:
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        try:
+            os.chmod(tmp, mode)           # exactly ``mode``, whatever the umask did
+        except OSError as e:              # e.g. a filesystem without permissions
+            log.warning("could not set mode %o on %s: %s", mode, path, e)
     os.replace(tmp, path)

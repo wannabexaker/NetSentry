@@ -85,7 +85,7 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 | `plugins.wifi_monitor` | Monitor-mode capture; findings handed to `threat_detector` |
 | `plugins.lan_dashboard` | Flask HTTP dashboard |
 | `plugins.locator` | Position estimate and floor-map rendering; sensor firmware in `firmware/locator-sensor/` |
-| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
+| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -192,6 +192,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/audit` | `threat_detector` | Record all new domains for a while |
 | `/intel` | `threat_detector` | Malware-domain feeds |
 | `/who [domain]` | `who_asked` | Which device asks for a domain; block or unblock it in Pi-hole |
+| `/privacy` | `privacy` | Which devices call home, to which companies, when, how much was blocked |
 | `/kick` | `security_actions` | Disconnect or block a device |
 | `/security` | `security_actions` | Router security summary |
 | `/wifi` | `wifi_monitor` | WiFi attack detection |
@@ -207,6 +208,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/maintenance` | `maintenance` | Upgrade and clean up the Pi; needs the root helper ([install](docs/INSTALL.md)) |
 | `/pc` | `workstation` | Gaming PC status, wake, sleep, shut down, restart ([guide](docs/WORKSTATION.md)) |
 | `/aicontrol` | `ai_control` | AI Mission Control on the PC: services, models, game mode, page sharing ([guide](docs/WORKSTATION.md#ai-mission-control-aicontrol)) |
+| `/hidway` | `hidway_ops` | HIDway: connected PCs, unknown keys, approve HIDway updates ([guide](docs/HIDWAY_OPS.md)) |
 | `/backup` | `config_backup` | Router config backup now |
 | `/snapshot` | `self_backup` | NetSentry backup now; optional copy without the vault key to Telegram |
 | `/yt` | `youtube_bookmarks` | Saved YouTube videos; paste a link to save one |

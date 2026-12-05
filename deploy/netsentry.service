@@ -26,6 +26,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/home/__USER__/.config/netsentry /home/__USER__/.local/share/netsentry /home/__USER__/backups
+# HIDway's inbox (hidway_ops); "-" = ignored on hosts without HIDway
+ReadWritePaths=-/var/lib/hidway/inbox
 
 [Install]
 WantedBy=multi-user.target

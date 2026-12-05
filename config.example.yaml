@@ -203,6 +203,18 @@ plugins:
       key: ""                         # ${vault:HIDWAY_KEY} = the 64 hex chars of hidwayd.key
       allow_plaintext: false          # true ONLY for a relay without --key-file
       relay_state_file: /run/hidway/state
+
+  - name: hidway_ops                  # /hidway: HIDway's PCs and update approvals
+    enabled: false                    # needs the service user in group hidway-ops AND
+    config:                           # ReadWritePaths=-/var/lib/hidway/inbox — docs/HIDWAY_OPS.md
+      devices_path: /run/hidway/devices.json
+      update_path: /opt/hidway/update.json
+      inbox_dir: /var/lib/hidway/inbox
+      poll_seconds: 3                 # 2–30
+      who: telegram:owner             # never a Telegram username or chat id
+      alert_unknown_keys: true
+      alert_relay_down: true
+      down_grace_s: 60
       idle_timeout_s: 180             # disarms after this long without input
       rate_limit_per_s: 25
       max_text_chars: 128
@@ -238,6 +250,15 @@ plugins:
       trace_days: 7                   # a router trace removes itself after this
       # pihole_api: http://127.0.0.1  # Pi-hole v6 web API, for ⛔ Block / ↩️ Unblock
       # cli_pw_path: /etc/pihole/cli_pw  # Pi-hole's CLI password (must be readable)
+
+  - name: privacy                     # /privacy: who calls home, to whom (docs/PRIVACY.md)
+    enabled: true                     # needs Pi-hole to see each device's own address
+    config:
+      keep_days: 30                   # daily totals kept (1-365)
+      # ftl_db_path: /etc/pihole/pihole-FTL.db
+      # ignore_clients: []            # addresses not counted (127.0.0.1 and ::1 always)
+      # router_addresses: []          # the router's own addresses ("on behalf of devices")
+      # max_rows_per_run: 200000      # the rest is read on the next run
 
   - name: dns_privacy                 # /dns: is DNS hidden from the ISP? (docs/DNS_PRIVACY.md)
     enabled: false                    # needs a local encrypted resolver (e.g. unbound on :5335)

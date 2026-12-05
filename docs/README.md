@@ -15,11 +15,15 @@ new host and Operations for an existing deployment.
   and AI-server failure paths.
 - [Gaming PC](WORKSTATION.md) — `/pc` and `/aicontrol`: watch, wake and manage
   a PC from Telegram through a restricted key.
+- [HIDway from the phone](HIDWAY_OPS.md) — `/hidway`: HIDway's connected PCs,
+  unknown keys, and approving HIDway updates.
 - [Locator](LOCATOR.md) — `/where`: rough position of every WiFi device, and
   the optional ESP32 sensors for a floor map.
 - [DNS privacy](DNS_PRIVACY.md) — `/dns`: hide DNS lookups from the ISP with a
   local DNS-over-TLS resolver behind Pi-hole, a watchdog, the escape hatch,
   and which devices bypass Pi-hole.
+- [Privacy map](PRIVACY.md) — `/privacy`: which devices call home, to which
+  companies, when, and how much Pi-hole blocked; our own tracker list.
 - [Security](SECURITY.md) — operator threat model and deployment controls.
 - [Threat model](THREAT_MODEL.md) — adversarial view: threats mapped to controls.
 

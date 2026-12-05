@@ -27,6 +27,8 @@ from netsentry.plugins.menu import MenuPlugin, _button_label
 from netsentry.plugins.morning_briefing import MorningBriefingPlugin
 from netsentry.plugins.pihole_stats import PiholeStatsPlugin
 from netsentry.plugins.power import PowerPlugin
+from netsentry.plugins.privacy import PrivacyPlugin
+from netsentry.plugins.hidway_ops import HidwayOpsPlugin
 from netsentry.plugins.router_info import RouterInfoPlugin
 from netsentry.plugins.security_actions import SecurityActionsPlugin
 from netsentry.plugins.self_backup import SelfBackupPlugin
@@ -45,11 +47,11 @@ from netsentry.plugins.youtube_bookmarks import YoutubeBookmarksPlugin
 CHAT = 42
 ALL_PLUGIN_CLASSES = [
     AccessPlugin, AiControlPlugin, ChannelScanPlugin, ConfigBackupPlugin, DnsPrivacyPlugin,
-    GithubExplorerPlugin,
+    GithubExplorerPlugin, HidwayOpsPlugin,
     GuestWifiRotatorPlugin,
     LanDashboardPlugin, LanScannerPlugin, LocatorPlugin, MaintenancePlugin, MenuPlugin,
     PiholeStatsPlugin,
-    PowerPlugin,
+    PowerPlugin, PrivacyPlugin,
     RouterInfoPlugin, SecurityActionsPlugin, SelfBackupPlugin, SelfCheckPlugin,
     SettingsPlugin, SiteWatchPlugin, SpeedtestPlugin, TelegramBotPlugin, ThreatDetectorPlugin,
     WhoAskedPlugin, WifiMonitorPlugin, WorkstationPlugin, YoutubeBookmarksPlugin,
