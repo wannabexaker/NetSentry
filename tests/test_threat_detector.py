@@ -549,3 +549,13 @@ def test_threatlog_reads_recorded_findings(tmp_path: Path) -> None:
     p.on_command("/threatlog", "", 42)
     text = notifier.send_to.call_args.args[1]
     assert "evil.com" in text and "192.168.1.5" in text
+
+
+def test_bot_protection_checks_not_flagged_as_tunnel() -> None:
+    # Clerk's bot protection asks one random token name per visit (seen 2026-12-05).
+    subs = [f"1-u6q{i}wdh43s6vhjcc66mlzb4fddm-sw6w3p34zbejmkzfmzrgwnnnqe-mp.client.protect.clerk.com"
+            for i in range(8)]
+    subs += [f"0209e3dd89{i}5.w.hcaptcha.com" for i in range(8)]
+    assert dns_tunnel_findings(subs, allow_suffixes=DEFAULT_ALLOW_SUFFIXES) == []
+    # ...but only those sub-trees: the rest of clerk.com is not blanket-allowed.
+    assert "clerk.com" not in DEFAULT_ALLOW_SUFFIXES

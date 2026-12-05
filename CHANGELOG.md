@@ -2,6 +2,16 @@
 
 All notable changes to NetSentry.
 
+## [0.37.2] — 2026-12-05
+
+### Changed
+
+- **Fewer false alarms in the daily report.** Bot-protection checks
+  (`protect.clerk.com`, `hcaptcha.com`) are on the built-in allow-list: each
+  visit to a site that uses them asks one random-looking name, which the DNS
+  tunnel / DGA scan flagged. The report's "new domains" line now skips
+  allow-listed domains too (Meta's `fbcdn.net` names were listed every day).
+
 ## [0.37.1] — 2026-12-02
 
 ### Added

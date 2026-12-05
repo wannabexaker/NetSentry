@@ -131,8 +131,10 @@ class ReportsMixin:
     def _build_report(self, since_iso: str, title: str) -> str:
         alerts = self._alerts_since(since_iso)
         journal = self._journal()
+        allow = self._effective_allow_suffixes()
         new_doms = [
             (d, m) for d, m in journal.items() if m.get("first_seen", "") >= since_iso
+            and not any(d == s or d.endswith("." + s) for s in allow)
         ]
         names = self._device_names()
         by_kind: dict[str, list[dict]] = defaultdict(list)

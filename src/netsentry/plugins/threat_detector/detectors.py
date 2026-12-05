@@ -265,6 +265,8 @@ DEFAULT_ALLOW_SUFFIXES: tuple[str, ...] = (
     # video/streaming — random per-server sub-domains are normal here
     "googlevideo.com", "ttvnw.net", "nflxvideo.net", "nflximg.net",
     "aiv-cdn.net", "aiv-delivery.net", "dssott.com", "spotifycdn.com",
+    # bot-protection / CAPTCHA checks: one random token per visit is their design
+    "protect.clerk.com", "hcaptcha.com",
 )
 
 
