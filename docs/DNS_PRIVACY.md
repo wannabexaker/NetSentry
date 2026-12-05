@@ -128,11 +128,55 @@ and [PLUGINS](PLUGINS.md#dns_privacy)). `/dns` (also under 🧭 Menu → 🛡 Se
   (dynamic servers, or `use-peer-dns` on). Read-only: NetSentry never changes
   the router's DNS settings.
 - One line about what the ISP can still see.
+- `🕵 Who bypasses Pi-hole` — the devices that ask other resolvers (section 5).
 
 Every two minutes a watchdog asks the resolver and Pi-hole. After two bad
 readings in a row it sends one alert, and one message when it is back.
 
-## 5. The escape hatch
+## 5. Who bypasses Pi-hole
+
+Some devices ignore the DNS server DHCP hands them: smart TVs and phones with
+a hard-coded `8.8.8.8`, browsers with DNS-over-HTTPS switched on, apps that
+speak DNS-over-TLS. Pi-hole never sees those lookups, so it cannot filter them,
+and the plain ones travel to the ISP unencrypted.
+
+Every two minutes NetSentry reads the router's connection table once
+(read-only) for flows to port 53, port 853, and port 443 of well-known public
+DNS-over-HTTPS addresses. `/dns` → `🕵 Who bypasses Pi-hole` lists, for the
+last 1, 7 or 30 days, each device with the kind of bypass, where it went, in
+how many samples it was seen, when it is mostly active and when it was last
+seen.
+
+| Kind | What it means |
+|---|---|
+| 🔓 plain | Unencrypted DNS to a resolver other than Pi-hole: the ISP sees it, Pi-hole can't filter it |
+| 🔐 DoT | DNS-over-TLS to someone else's resolver: encrypted, but Pi-hole can't filter it |
+| 🌐 DoH | DNS-over-HTTPS to a public resolver: encrypted, but Pi-hole can't filter it |
+| 💤 Tailscale off | A device asks Tailscale's DNS (100.100.100.100) while Tailscale is off: harmless, nothing leaves |
+
+The first time a device shows up with plain DNS, DoT or DoH you get one
+message (per device and kind). Tailscale off is listed, never alerted.
+
+Tell it what is sanctioned, or Pi-hole itself shows up as a bypass
+(placeholder addresses):
+
+```yaml
+- name: dns_privacy
+  enabled: true
+  config:
+    allowed_resolvers: [192.0.2.53, 192.0.2.1]   # Pi-hole, the router's LAN address
+    router_addresses: [192.0.2.1, 203.0.113.2]   # the router's own flows
+    ignore_sources: [192.0.2.53]                 # the Pi-hole host, if its DoT crosses the router
+```
+
+The router's own DNS servers (`/ip dns servers`) count as sanctioned without
+being listed. A device whose plain DNS a dst-nat rule already redirects to
+Pi-hole is not counted. Counts are samples, not lookups: a short lookup
+between two samples is missed, a long-lived DoT connection is seen in every
+sample. Blocking or redirecting the bypass on the router is a separate
+decision; NetSentry only reports.
+
+## 6. The escape hatch
 
 NetSentry runs without root, so switching Pi-hole's upstream goes through the
 maintenance root helper (`deploy/netsentry-maintenance-helper.sh`, installed as

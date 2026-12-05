@@ -18,7 +18,8 @@ new host and Operations for an existing deployment.
 - [Locator](LOCATOR.md) — `/where`: rough position of every WiFi device, and
   the optional ESP32 sensors for a floor map.
 - [DNS privacy](DNS_PRIVACY.md) — `/dns`: hide DNS lookups from the ISP with a
-  local DNS-over-TLS resolver behind Pi-hole, a watchdog, and the escape hatch.
+  local DNS-over-TLS resolver behind Pi-hole, a watchdog, the escape hatch,
+  and which devices bypass Pi-hole.
 - [Security](SECURITY.md) — operator threat model and deployment controls.
 - [Threat model](THREAT_MODEL.md) — adversarial view: threats mapped to controls.
 

@@ -249,7 +249,8 @@ def test_status_screen_all_good(env) -> None:
     assert "Router fallback: none — servers 192.0.2.2, 9.9.9.9" in text
     assert "What the ISP can still see" in text
     env.p.router.dns_settings.assert_called_once_with("ether1")
-    assert [k["callback_data"] for k in _last_keys(env.p)] == ["dns_privacy:s"]
+    assert [k["callback_data"] for k in _last_keys(env.p)] == ["dns_privacy:b:7",
+                                                               "dns_privacy:s"]
 
 
 def test_status_screen_warns_about_plain_upstream_and_router_fallback(env) -> None:

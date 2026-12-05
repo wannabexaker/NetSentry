@@ -2,6 +2,31 @@
 
 All notable changes to NetSentry.
 
+## [0.39.0] — 2026-12-05
+
+### Added
+
+- **Who bypasses Pi-hole** (`dns_privacy`): a sampler `dns_privacy.bypass`
+  (every 2 minutes, `bypass_cron`, `""` = off) reads the router's connection
+  table once per run (read-only) for port 53, port 853 and port 443 to public
+  DNS-over-HTTPS addresses (`doh_ips`). Flows are sorted into plain DNS (the
+  ISP sees it), DoT, DoH and "Tailscale off" (100.100.100.100, harmless);
+  sanctioned resolvers (`allowed_resolvers` + the router's own DNS servers),
+  dst-nat redirects to them, and the router's own flows (`router_addresses`,
+  `ignore_sources`) are not bypasses. Kept per day, device (IP + MAC from the
+  DHCP leases), kind and destination with an hourly histogram in
+  `bypass.json`, `bypass_keep_days` (30) days. It is sampling, not query
+  counting.
+- One `attention` message the first time a device is seen with plain DNS, DoT
+  or DoH (per device and kind, remembered; never for Tailscale off), with a
+  button to the report. `/dns` → `🕵 Who bypasses Pi-hole`: devices for the
+  last 1 / 7 / 30 days with kind, destinations, samples, active hours, last
+  seen and a legend. `/health` lists `Pi-hole bypass sampler` only after
+  `bypass_fail_threshold` (5) failed router reads in a row.
+- `Router.dns_connections()` + `parse_dns_connections()` (terse text; numbers
+  printed with a thousands space are read whole) and `core/dns_bypass.py`.
+  Nothing on the router is changed.
+
 ## [0.38.0] — 2026-12-05
 
 ### Added

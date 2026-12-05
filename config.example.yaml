@@ -257,6 +257,13 @@ plugins:
       # helper_dir: /var/lib/netsentry-maintenance   # root helper (dns-plain / dns-encrypted)
       # helper_wait_s: 20
       # result_wait_s: 60
+      # bypass_cron: "*/2 * * * *"              # who bypasses Pi-hole ("" = off)
+      # allowed_resolvers: [192.0.2.53, 192.0.2.1]   # Pi-hole + the router's LAN address
+      # router_addresses: [192.0.2.1, 203.0.113.2]   # the router's own flows are ignored
+      # ignore_sources: [192.0.2.53]            # e.g. the Pi-hole host, if its DoT crosses the router
+      # doh_ips: [8.8.8.8, 1.1.1.1, 9.9.9.9]    # public DoH addresses watched on port 443
+      # bypass_keep_days: 30
+      # bypass_fail_threshold: 5                # failed router reads before /health lists it
 
   - name: health_monitor
     enabled: true

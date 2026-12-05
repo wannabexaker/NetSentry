@@ -27,6 +27,19 @@ the internet works again, the ISP sees the lookups. Once the resolver answers
 again, the recovery message and the screen offer `🔒 Back to encrypted`.
 NetSentry never switches either way by itself.
 
+Who bypasses Pi-hole (`dns_privacy.bypass`, every 2 minutes): one read-only
+look at the router's connection table for DNS-looking flows — port 53, port
+853 (DNS-over-TLS) and port 443 to well-known public DNS-over-HTTPS addresses.
+Flows to a sanctioned resolver (``allowed_resolvers`` + the router's own DNS
+servers), flows a dst-nat rule redirected to one, and flows from
+``router_addresses`` / ``ignore_sources`` are not bypasses. The rest is kept
+per day, device (IP + MAC from the DHCP leases), kind and destination: samples,
+first/last seen, an hourly histogram. It is sampling, not query counting. The
+first time a device is seen with plain DNS, DoT or DoH the owner hears once
+(per device and kind); "Tailscale off" (asking 100.100.100.100 with Tailscale
+switched off) is listed but never alerted. `/dns` → `🕵 Who bypasses Pi-hole`
+shows the last 1 / 7 / 30 days. NetSentry changes nothing on the router.
+
 Config keys:
     pihole_toml          Pi-hole v6 config (default /etc/pihole/pihole.toml)
     encrypted_upstream   what "encrypted" means for Pi-hole's upstreams
@@ -44,6 +57,19 @@ Config keys:
     request_file         the helper's request file (default <state>/power/request)
     helper_wait_s        how long the helper may take to pick a request up (20)
     result_wait_s        how long to wait for its answer (60)
+    bypass_cron          the bypass sampler (default "*/2 * * * *"; "" = off)
+    allowed_resolvers    resolvers that are not a bypass: Pi-hole, the router's
+                         LAN address (default []; the router's own DNS servers
+                         are added when it can be read)
+    router_addresses     the router's own addresses: its flows are ignored ([])
+    ignore_sources       other sources whose DNS is expected, e.g. the Pi-hole
+                         host itself when its resolver's DoT crosses the router ([])
+    doh_ips              public DNS-over-HTTPS addresses watched on port 443
+                         (IPv4; default Google, Cloudflare, Quad9, AdGuard,
+                         OpenDNS)
+    bypass_keep_days     days kept in bypass.json (default 30)
+    bypass_fail_threshold  router reads failing in a row before /health
+                         lists the sampler (default 5)
 """
 
 from __future__ import annotations
@@ -51,16 +77,22 @@ from __future__ import annotations
 import threading
 import time
 import tomllib
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core import dns_bypass as bp
 from ..core import dnsprobe, maint, notify, ui
 from ..core.jsonstore import read_json, write_json
 from ..core.plugin import HealthCheck, Plugin, ScheduledTask
-from ..core.router import DnsSettings
+from ..core.router import DnsSettings, Router
 
 CHECK_RESOLVER = "Encrypted DNS resolver"
 CHECK_UPSTREAM = "Pi-hole upstream encrypted"
+CHECK_BYPASS = "Pi-hole bypass sampler"
+PERIODS = (1, 7, 30)
+LEASES_MAX_AGE_S = 600           # DHCP leases are re-read at most every 10 min
+ROUTER_DNS_MAX_AGE_S = 6 * 3600  # the router's own DNS servers, every 6 h
 PLAIN_UPSTREAMS = ("9.9.9.9", "149.112.112.112")      # what the helper's dns-plain sets
 DOT_PORT = 853
 
@@ -146,12 +178,34 @@ class DnsPrivacyPlugin(Plugin):
         self._state_file = state / "watch.json"
         self._lock = threading.RLock()
         self._in_flight = False
+        # who bypasses Pi-hole
+        self._bypass_file = state / "bypass.json"
+        self._bypass_cron = str(self.cfg.get("bypass_cron", "*/2 * * * *") or "").strip()
+        self._allowed = bp.as_set(self.cfg.get("allowed_resolvers"))
+        self._ignored = (bp.as_set(self.cfg.get("router_addresses"))
+                         | bp.as_set(self.cfg.get("ignore_sources")))
+        doh = self.cfg.get("doh_ips")
+        self._doh_ips = tuple(sorted(bp.as_set(doh))) if doh is not None \
+            else bp.DEFAULT_DOH_IPS
+        self._keep_days = max(1, int(self.cfg.get("bypass_keep_days", 30)))
+        self._bypass_threshold = max(1, int(self.cfg.get("bypass_fail_threshold", 5)))
+        self._bypass_fails = 0
+        self._bypass_fail_since = 0.0
+        self._leases: dict[str, tuple[str, str]] = {}
+        self._leases_at = 0.0
+        self._router_dns: set[str] = set()
+        self._router_dns_at = 0.0
+        self._now: Callable[[], float] = time.time
 
     def scheduled_tasks(self) -> list[ScheduledTask]:
+        tasks = []
         cron = str(self.cfg.get("watch_cron", "*/2 * * * *") or "").strip()
-        if not cron or cron.lower() in ("off", "never", "false"):
-            return []
-        return [ScheduledTask(cron=cron, func=self.watch, name="watch")]
+        if _cron_on(cron):
+            tasks.append(ScheduledTask(cron=cron, func=self.watch, name="watch"))
+        if _cron_on(self._bypass_cron):
+            tasks.append(ScheduledTask(cron=self._bypass_cron, func=self.bypass,
+                                       name="bypass"))
+        return tasks
 
     # ─── probes ──────────────────────────────────────────────────
 
@@ -171,6 +225,7 @@ class DnsPrivacyPlugin(Plugin):
     def on_callback(self, data: str, chat_id: int, message_id: int,
                     callback_id: str) -> None:
         # dns_privacy:s (redraw) | :o (open as a new message) | :p[:go] | :e | :x
+        # | :b:<days> (bypass report, redraw) | :bn:<days> (as a new message)
         parts = data.split(":")[1:] + ["", ""]
         verb, sub = parts[0], parts[1]
         answer = getattr(self.notifier, "answer_callback", None)
@@ -179,7 +234,11 @@ class DnsPrivacyPlugin(Plugin):
             if answer:
                 answer(callback_id, text)
 
-        if verb == "p" and sub == "go":
+        if verb in ("b", "bn"):
+            ack()
+            days = int(sub) if sub.isdigit() and int(sub) in PERIODS else 7
+            self._show_bypass(chat_id, message_id if verb == "b" else None, days)
+        elif verb == "p" and sub == "go":
             self._run_helper("dns-plain", chat_id, message_id, ack)
         elif verb == "p":
             ack()
@@ -254,7 +313,8 @@ class DnsPrivacyPlugin(Plugin):
         text = "\n".join([ui.title(icon, "Encrypted DNS", verdict), up_line, res_line, sec_line, conn_line,
                           rt_line, "", ISP_STILL_SEES])
 
-        rows: list = [[ui.refresh_button(f"{self.ctx.name}:s")]]
+        rows: list = [[ui.button("🕵 Who bypasses Pi-hole", f"{self.ctx.name}:b:7")],
+                      [ui.refresh_button(f"{self.ctx.name}:s")]]
         if kind == "plain" and resolver.ok:
             rows.insert(0, [ui.button("🔒 Back to encrypted", f"{self.ctx.name}:e")])
         elif kind == "encrypted" and not resolver.ok:
@@ -369,11 +429,141 @@ class DnsPrivacyPlugin(Plugin):
             self._notify(notify.RECOVERY, f"{ui.header(ui.OK, 'Encrypted DNS', 'answers again')}"
                                           f"\nIt was down {lasted}.")
 
+    # ─── who bypasses Pi-hole ────────────────────────────────────
+
+    def _bypass_reader(self) -> Callable[..., Any] | None:
+        """The router's ``dns_connections``, or None when this backend has none."""
+        if getattr(type(self.router), "dns_connections", None) is Router.dns_connections:
+            return None
+        return getattr(self.router, "dns_connections", None)
+
+    def bypass(self) -> None:
+        """One sample: read the router's DNS-looking flows, record the bypasses,
+        alert once per new device and kind."""
+        reader = self._bypass_reader()
+        if reader is None:
+            return
+        try:
+            flows = reader(self._doh_ips)
+        except Exception:
+            self.log.exception("dns_privacy: reading the router's connection table failed")
+            flows = None
+        now = self._now()
+        if flows is None:
+            if not self._bypass_fails:
+                self._bypass_fail_since = now
+            self._bypass_fails += 1
+            return
+        self._bypass_fails = 0
+        doh = set(self._doh_ips)
+        sanctioned = self._allowed | self._router_resolvers(now) if flows else set()
+        found = [(f, cat) for f in flows
+                 if (cat := bp.classify_flow(f, sanctioned, self._ignored, doh))]
+        if not found:
+            return
+        leases = self._lease_map(now)
+        hits = [bp.Hit(f.src, *leases.get(f.src, ("", "")), cat=cat, dst=f.dst)
+                for f, cat in found]
+        new: list[bp.Hit] = []
+        with self._lock:
+            st = self._load_bypass()
+            days = st.setdefault("days", {})
+            bp.record(days, hits, now)
+            bp.prune(days, self._keep_days, datetime.fromtimestamp(now).date())
+            alerted = st.setdefault("alerted", {})
+            for h in hits:
+                key = f"{h.mac or h.ip}|{h.cat}"
+                if h.cat in bp.ALERTING and key not in alerted:
+                    alerted[key] = now
+                    new.append(h)
+            self._save_bypass(st)
+        if new:
+            self._bypass_alert(new, now)
+
+    def _bypass_alert(self, new: list[bp.Hit], now: float) -> None:
+        named = [(self._device_name(h.ip, h.mac, h.host), h) for h in new]
+        text = bp.alert_text(named, datetime.fromtimestamp(now))
+        self._notify(notify.ATTENTION, text, [[ui.button("🕵 Who bypasses Pi-hole",
+                                                         f"{self.ctx.name}:bn:7")]])
+
+    def _router_resolvers(self, now: float) -> set[str]:
+        """The router's own DNS servers count as sanctioned (cached for hours)."""
+        if now - self._router_dns_at >= ROUTER_DNS_MAX_AGE_S:
+            settings = self._router_settings()
+            if settings is not None:
+                self._router_dns = set(settings.servers)
+                self._router_dns_at = now
+            else:                       # try again in 10 minutes, not every sample
+                self._router_dns_at = now - ROUTER_DNS_MAX_AGE_S + LEASES_MAX_AGE_S
+        return self._router_dns
+
+    def _lease_map(self, now: float) -> dict[str, tuple[str, str]]:
+        """``{ip: (MAC, DHCP host name)}``, re-read at most every 10 minutes."""
+        if now - self._leases_at >= LEASES_MAX_AGE_S:
+            try:
+                self._leases = {lease.ip: (lease.mac.upper(), lease.hostname)
+                                for lease in self.router.dhcp_leases() or []}
+            except Exception:
+                self.log.exception("dns_privacy: reading the DHCP leases failed")
+            self._leases_at = now
+        return self._leases
+
+    def _device_name(self, ip: str, mac: str, host: str) -> str:
+        tag = None
+        namer = next((p for p in ui._plugins(self.ctx) if hasattr(p, "tag_for")), None)
+        if namer is not None and mac:
+            try:
+                tag = namer.tag_for(mac)
+            except Exception:
+                tag = None
+        return bp.device_name(ip, mac, tag=tag, host=host)
+
+    def bypass_text(self, days: int) -> tuple[str, list]:
+        now = self._now()
+        with self._lock:
+            store = self._load_bypass().get("days", {})
+        rows = bp.summarize(store if isinstance(store, dict) else {}, days,
+                            datetime.fromtimestamp(now).date())
+        names = {bp.device_key(r.ip, r.mac): self._device_name(r.ip, r.mac, r.host)
+                 for r in rows}
+        text = bp.report_text(rows, names, days, datetime.fromtimestamp(now),
+                              sampling_on=_cron_on(self._bypass_cron))
+        period = [ui.button(("▸ " if d == days else "") + ui.plural(d, "day"),
+                            f"{self.ctx.name}:b:{d}") for d in PERIODS]
+        rows_ = [period, [ui.refresh_button(f"{self.ctx.name}:b:{days}")],
+                 ui.nav_row(f"{self.ctx.name}:s", home=self._menu_loaded())]
+        return text, rows_
+
+    def _show_bypass(self, chat_id: Any, message_id: int | None, days: int) -> None:
+        try:
+            text, rows = self.bypass_text(days)
+        except Exception:
+            self.log.exception("dns_privacy: building the bypass report failed")
+            text, rows = (f"{ui.FAILED} The bypass report could not be built — details "
+                          "are in the log.", [self._status_row()])
+        self._show(chat_id, message_id, text, rows)
+
+    def _load_bypass(self) -> dict:
+        data = read_json(self._bypass_file, {})
+        return data if isinstance(data, dict) else {}
+
+    def _save_bypass(self, data: dict) -> None:
+        try:
+            write_json(self._bypass_file, data)
+        except OSError:
+            self.log.exception("dns_privacy: could not save the bypass samples")
+
     # ─── /health ─────────────────────────────────────────────────
 
     def health(self) -> list[HealthCheck]:
         try:
-            return [self._resolver_check(), self._upstream_check()]
+            checks = [self._resolver_check(), self._upstream_check()]
+            if self._bypass_fails >= self._bypass_threshold:
+                since = ui.when_text(self._bypass_fail_since, default="?")
+                checks.append(HealthCheck(
+                    CHECK_BYPASS, False, "the router's connection table could not be "
+                    f"read {ui.plural(self._bypass_fails, 'time')} in a row — since {since}"))
+            return checks
         except Exception:
             self.log.exception("dns_privacy: health check failed")
             return [HealthCheck(CHECK_RESOLVER, False, "the check itself failed — "
@@ -551,6 +741,10 @@ class DnsPrivacyPlugin(Plugin):
 
     def _menu_loaded(self) -> bool:
         return ui.plugin_named(self.ctx, "menu") is not None
+
+
+def _cron_on(cron: str) -> bool:
+    return bool(cron) and cron.lower() not in ("off", "never", "false")
 
 
 def _num(value: Any) -> float:

@@ -519,6 +519,36 @@ when the owner switched to unencrypted).
 | `helper_dir` | string | `/var/lib/netsentry-maintenance` | Where the root helper answers |
 | `request_file` | string | `<state>/power/request` | The helper's request file |
 | `helper_wait_s` / `result_wait_s` | float | `20` / `60` | Wait for the helper to pick up / to answer |
+| `bypass_cron` | string | `*/2 * * * *` | The bypass sampler; `""` = off |
+| `allowed_resolvers` | list | `[]` | Resolvers that are not a bypass (Pi-hole, the router's LAN address); the router's own `/ip dns` servers are added when readable |
+| `router_addresses` | list | `[]` | The router's own addresses: flows from (or to) them are ignored |
+| `ignore_sources` | list | `[]` | Other sources whose DNS is expected, e.g. the Pi-hole host |
+| `doh_ips` | list | Google, Cloudflare, Quad9, AdGuard, OpenDNS | Public DNS-over-HTTPS IPv4 addresses watched on port 443 |
+| `bypass_keep_days` | int | `30` | Days kept in `bypass.json` |
+| `bypass_fail_threshold` | int | `5` | Failed router reads in a row before `/health` lists `Pi-hole bypass sampler` |
+
+**Who bypasses Pi-hole.** `dns_privacy.bypass` (`bypass_cron`) makes one
+read-only router call per run: `/ip firewall connection print terse
+without-paging where (dst-port=53 or dst-port=853 or (dst-port=443 and
+dst-address~"^(<doh_ips>)"))`, parsed as text (`Router.dns_connections`,
+`parse_dns_connections`). Each flow from a house address (private, link-local
+or 100.64.0.0/10) is classified (`core/dns_bypass.py`): `plain` (port 53 to a
+resolver that is not sanctioned), `dot` (853), `doh` (443 to a `doh_ips`
+address), `tailscale-off` (100.100.100.100:53). Not a bypass: a destination in
+`allowed_resolvers` / the router's DNS servers / `router_addresses`, a flow a
+dst-nat rule redirected to a sanctioned resolver (its `reply-src-address`),
+and anything from `router_addresses` / `ignore_sources`. Hits are kept in
+`bypass.json` per day → device (`<ip>|<MAC>`, MAC from the DHCP leases, re-read
+at most every 10 minutes) → kind → destination: samples, first/last seen, a
+24-hour histogram; a device counts once per run per kind and destination. It
+is sampling: a count is how often a device was caught, not how many lookups it
+made. The first `plain` / `dot` / `doh` sighting per device and kind sends one
+`attention` message (several new devices in one run share one), with
+`🕵 Who bypasses Pi-hole`. `tailscale-off` is never alerted. The report
+(`/dns` → `🕵 Who bypasses Pi-hole`, 1 / 7 / 30 days) lists one line per device
+and kind: name (owner's name → DHCP host name → `unnamed device <ip> (MAC
+aa:bb:cc…)`), destinations, samples, active hours (`mostly 02:00–05:00`), last
+seen, then a legend. Nothing on the router is changed.
 
 ## `menu`
 

@@ -297,6 +297,97 @@ def parse_dns_settings(out: str) -> DnsSettings | None:
                        use_peer_dns=use_peer)
 
 
+@dataclass(frozen=True)
+class DnsFlow:
+    """One DNS-looking entry of the router's connection table."""
+    protocol: str         # "udp" / "tcp"
+    src: str              # the asking device
+    src_port: int
+    dst: str              # where it went (before any dst-nat)
+    dst_port: int         # 53, 853, or 443 to a public DoH address
+    orig_packets: int = 0
+    reply_src: str = ""   # who really answered (differs when dst-nat redirected it)
+
+
+_CONN_KEY_RE = re.compile(r"(?:^|\s)([a-z][a-z0-9-]*)=")
+_ADDR_PORT_RE = re.compile(r"^\[?([0-9A-Fa-f:.]+?)\]?:(\d{1,5})$")
+
+
+def _split_addr(value: str) -> tuple[str, int | None]:
+    """``192.0.2.1`` → (ip, None); ``192.0.2.1:53`` / ``[2001:db8::1]:53`` → (ip, 53)."""
+    value = (value or "").strip().strip('"')
+    try:
+        ipaddress.ip_address(value)
+        return value, None
+    except ValueError:
+        pass
+    m = _ADDR_PORT_RE.match(value)
+    if m:
+        try:
+            ipaddress.ip_address(m.group(1))
+            return m.group(1), int(m.group(2))
+        except ValueError:
+            pass
+    return "", None
+
+
+def _conn_fields(line: str) -> dict[str, str]:
+    """``key=value`` pairs of one terse line; a value runs up to the next key,
+    so numbers printed with a thousands space (``9 069``) stay whole."""
+    keys = list(_CONN_KEY_RE.finditer(line))
+    fields: dict[str, str] = {}
+    for i, m in enumerate(keys):
+        end = keys[i + 1].start() if i + 1 < len(keys) else len(line)
+        fields[m.group(1)] = line[m.end():end].strip()
+    return fields
+
+
+def parse_dns_connections(out: str) -> list[DnsFlow]:
+    """Parse ``/ip firewall connection print terse`` lines into :class:`DnsFlow`.
+
+    Lines without a source, a destination or a destination port are skipped;
+    a missing packet count is 0. Addresses may carry their port (``ip:port``).
+    """
+    flows: list[DnsFlow] = []
+    for line in (out or "").splitlines():
+        f = _conn_fields(line)
+        src, sport = _split_addr(f.get("src-address", ""))
+        dst, dport = _split_addr(f.get("dst-address", ""))
+        reply_src, _ = _split_addr(f.get("reply-src-address", ""))
+        try:
+            dport = int(re.sub(r"\s+", "", f["dst-port"])) if f.get("dst-port") else dport
+            sport = int(re.sub(r"\s+", "", f["src-port"])) if f.get("src-port") else sport
+        except ValueError:
+            continue
+        if not src or not dst or not dport:
+            continue
+        flows.append(DnsFlow(protocol=(f.get("protocol") or "").lower(), src=src,
+                             src_port=sport or 0, dst=dst, dst_port=dport,
+                             orig_packets=_parse_routeros_int(f.get("orig-packets", "")),
+                             reply_src=reply_src))
+    return flows
+
+
+def dns_connections_command(doh_ips: tuple[str, ...] = ()) -> str:
+    """The read-only RouterOS query behind :meth:`Router.dns_connections`.
+
+    Only validated IPv4 addresses reach the command; ``[.]`` instead of ``\\.``
+    keeps RouterOS string escaping out of the regular expression. The match is
+    a prefix — the caller compares the parsed address exactly.
+    """
+    ips = []
+    for ip in doh_ips:
+        try:
+            if isinstance(ipaddress.ip_address(ip), ipaddress.IPv4Address):
+                ips.append(ip.replace(".", "[.]"))
+        except ValueError:
+            continue
+    where = "dst-port=53 or dst-port=853"
+    if ips:
+        where += f' or (dst-port=443 and dst-address~"^({"|".join(ips)})")'
+    return f"/ip firewall connection print terse without-paging where ({where})"
+
+
 @dataclass
 class SystemStats:
     uptime_seconds: int
@@ -411,6 +502,12 @@ class Router(ABC):
     def dns_settings(self, wan_interface: str = "ether1") -> DnsSettings | None:
         """The router's DNS servers and the WAN DHCP client's ``use-peer-dns``.
         Read-only. None when the backend cannot say or the router did not answer."""
+        return None
+
+    def dns_connections(self, doh_ips: tuple[str, ...] = ()) -> list[DnsFlow] | None:
+        """DNS-looking flows in the router's connection table right now: port 53,
+        port 853, and port 443 to one of ``doh_ips``. Read-only. None when the
+        backend cannot say or the router did not answer."""
         return None
 
     # --- reaching one device behind the router (optional capability) ---
@@ -1209,6 +1306,15 @@ class MikroTikRouter(Router):
             log.warning("Router DNS settings unavailable (ssh exit %s)", rc)
             return None
         return parse_dns_settings(out)
+
+    def dns_connections(self, doh_ips: tuple[str, ...] = ()) -> list[DnsFlow] | None:
+        # as-value is unreliable on RouterOS 7.22.1: terse text is parsed.
+        rc, out = self._ssh(dns_connections_command(tuple(doh_ips)), timeout=20)
+        if rc != 0:
+            log.warning("Router connection table unavailable (ssh exit %s)", rc)
+            return None
+        return [f for f in parse_dns_connections(out)
+                if f.dst_port != 443 or f.dst in doh_ips]
 
     def table_counts(self) -> dict[str, int] | None:
         rc, out = self._ssh(
