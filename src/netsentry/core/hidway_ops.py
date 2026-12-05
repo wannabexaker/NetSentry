@@ -151,7 +151,7 @@ class Device:
     in_control: bool
     address: str
     last_seen: int | None
-    version: str           # "" = older than v0.10.5 (null in the file)
+    version: str           # "" = null in the file: older than v0.10.5, or not seen yet
 
 
 @dataclass(frozen=True)
@@ -502,7 +502,8 @@ def outcome_text(last: LastRequest, running: str) -> str:
 def _device_line(d: Device, now: float) -> ui.Safe:
     dot = "🟢" if d.online else "⚪"
     armed = " 🎮 ARMED" if d.in_control else ""
-    version = d.version or "older than v0.10.5"
+    # null = older than v0.10.5, but only once the relay has seen the PC
+    version = d.version or ("older than v0.10.5" if d.last_seen else "version unknown")
     details = [d.address, f"seen {seen(d.last_seen, now)}", version]
     return ui.concat(dot, " ", ui.b(d.name), armed, " — ",
                      " · ".join(x for x in details if x))

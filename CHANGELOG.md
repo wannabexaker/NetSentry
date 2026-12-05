@@ -2,6 +2,13 @@
 
 All notable changes to NetSentry.
 
+## [0.41.1] — 2026-12-05
+
+### Fixed
+
+- `/hidway`: a PC the relay has not seen since it started shows "version
+  unknown" instead of "older than v0.10.5" (HIDway+ contract clarification).
+
 ## [0.41.0] — 2026-12-05
 
 ### Added

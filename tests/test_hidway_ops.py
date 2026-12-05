@@ -575,3 +575,11 @@ def test_poll_seconds_is_clamped_and_the_watcher_stops(tmp_path: Path) -> None:
         p.on_unload()
     assert not p._thread.is_alive()
     assert env.plugin(poll_seconds=999)._poll_s == 30.0
+
+
+def test_null_version_unseen_pc_is_unknown_not_old() -> None:
+    from netsentry.core.hidway_ops import Device, _device_line
+    unseen = Device("PC", "AAAA", False, False, "100.64.0.9", None, "")
+    seen_old = Device("PC", "AAAA", False, False, "100.64.0.9", 1764940000, "")
+    assert "version unknown" in str(_device_line(unseen, 1764950000.0))
+    assert "older than v0.10.5" in str(_device_line(seen_old, 1764950000.0))

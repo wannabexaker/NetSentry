@@ -87,7 +87,8 @@ One screen, `🔄 Refresh` redraws it:
 - the target PC (on / asleep) and whether its Pico is connected;
 - who is in control: a PC, the local socket, or nobody;
 - every paired PC: 🟢 online / ⚪ offline, 🎮 ARMED, address, last seen
-  ("3 min ago"), HIDway version ("older than v0.10.5" when it does not say);
+  ("3 min ago"), HIDway version ("older than v0.10.5" when a PC that was seen does not say,
+  "version unknown" when the relay has not seen it since it started);
 - unknown keys: fingerprint, address, attempts, last seen. Show only: pairing
   is not possible from Telegram;
 - updates: running, available, the last check, the open request (with the time
