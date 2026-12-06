@@ -448,6 +448,25 @@ def allow_entry(value: str) -> str | None:
     return v if _HOSTNAME_RE.match(v) else None
 
 
+def internet_entry(value: str) -> str | None:
+    """An allow-list entry for the filtered mode: like :func:`allow_entry`, but
+    an address or network must lie on the internet. The filtered accept rule
+    sits above the router's own LAN blocks, so a private address here would
+    open a path from that device into the home networks."""
+    v = allow_entry(value)
+    if v is None or not re.fullmatch(r"[0-9./]+", v):
+        return v
+    net = ipaddress.ip_network(v, strict=False)
+    return None if any(net.overlaps(n) for n in _HOME_RANGES) else v
+
+
+# Home, carrier-grade NAT (Tailscale), loopback, link-local, multicast and
+# "this network": never a filtered device's destination.
+_HOME_RANGES = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "0.0.0.0/8", "240.0.0.0/4"))
+
+
 def allow_list_name(macid: str) -> str:
     return f"ns-allow-{macid}"
 
@@ -1637,7 +1656,7 @@ class MikroTikRouter(Router):
 
     def device_mode_allow(self, mac: str, entries: list[str]) -> bool:
         mid = mac_id(mac)
-        clean = [allow_entry(e) for e in entries]
+        clean = [internet_entry(e) for e in entries]
         if mid is None or None in clean or len(set(clean)) > MAX_ALLOW_ENTRIES:
             log.error("Refusing allow-list for %r", mac)
             return False

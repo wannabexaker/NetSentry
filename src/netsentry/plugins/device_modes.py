@@ -68,6 +68,7 @@ from ..core.router import (
     ModeBlock,
     ModeSnapshot,
     allow_entry,
+    internet_entry,
     mac_from_id,
     mac_id,
 )
@@ -227,7 +228,7 @@ class DeviceModesPlugin(Plugin):
                       f"{LABELS[rec['mode']]} again.")
 
     def allow_add(self, mac: str, value: str) -> tuple[bool, str]:
-        m, entry = _norm(mac), allow_entry(value)
+        m, entry = _norm(mac), internet_entry(value)
         if m is None or entry is None:
             return False, (f"{ui.FAILED} “{str(value)[:60]}” isn't a host name or an "
                            "IPv4 address. Nothing changed.")
@@ -789,7 +790,7 @@ class DeviceModesPlugin(Plugin):
             if float(info.get("last") or 0) >= cutoff:
                 port = f" port {info['port']}" if info.get("port") else ""
                 out.setdefault(dst, f"blocked{port}")
-        return [(value, why) for value, why in out.items() if allow_entry(value) == value]
+        return [(value, why) for value, why in out.items() if internet_entry(value) == value]
 
     # ─── /health ─────────────────────────────────────────────────
 

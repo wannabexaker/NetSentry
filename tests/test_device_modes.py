@@ -886,3 +886,11 @@ def test_log_lines_match_with_or_without_a_space_after_the_prefix() -> None:
         (block,) = parse_mode_blocks(line.format(sep=sep))
         assert (block.macid, block.protocol, block.dst, block.dst_port) == \
             ("aabbcc000001", "udp", "203.0.113.7", 123)
+
+
+def test_filtered_allow_list_refuses_home_addresses():
+    from netsentry.core.router import internet_entry
+    assert internet_entry("example.com") == "example.com"
+    assert internet_entry("8.8.8.8") == "8.8.8.8"
+    for private in ("192.168.1.10", "10.0.0.0/8", "172.16.5.4", "127.0.0.1", "169.254.1.1"):
+        assert internet_entry(private) is None
