@@ -156,6 +156,16 @@ plugins:
     #     off_seconds: 10
     #     via_router_port: 8108       # only if this host cannot reach the plug
 
+  - name: energy                      # /energy + /home: what the smart plug's device uses
+    enabled: false                    # needs power → isp_plug above (docs/ENERGY.md)
+    config:
+      price_per_kwh: 0.18
+      currency: "€"
+      # interval_s: 10
+      # standby_w: 5                  # below = standby; a cycle = above it for min_cycle_s
+      # night: "00:00-07:00"          # "left on" window
+      # alerts: {daily_summary: true} # switches: high_use, long_cycle, left_on, unreachable
+
   - name: maintenance                 # /maintenance: upgrade, clean Docker, old kernels,
     enabled: false                    # bootloader — needs the root helper (docs/INSTALL.md)
     config:

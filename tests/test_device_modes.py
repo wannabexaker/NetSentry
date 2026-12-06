@@ -892,5 +892,19 @@ def test_filtered_allow_list_refuses_home_addresses():
     from netsentry.core.router import internet_entry
     assert internet_entry("example.com") == "example.com"
     assert internet_entry("8.8.8.8") == "8.8.8.8"
-    for private in ("192.168.1.10", "10.0.0.0/8", "172.16.5.4", "127.0.0.1", "169.254.1.1"):
+    for private in ("192.168.0.20", "10.0.0.0/8", "172.16.5.4", "127.0.0.1", "169.254.1.1"):
         assert internet_entry(private) is None
+
+
+def test_the_dashboard_gets_the_same_list_as_data(env: Env) -> None:
+    env.plugin.set_mode(PLUG, "quarantine")
+    devices = env.plugin.api_devices()
+    text, _ = env.plugin.list_screen()
+
+    assert [d["mac"] for d in devices] == [PLUG, AC]          # a mode first, then by name
+    assert devices[0] == {"mac": PLUG, "name": "plug-1", "ip": "10.0.0.6",
+                          "mode": "quarantine", "online_until": None, "allow": 0}
+    assert devices[1]["name"] == "Kitchen AC" and devices[1]["mode"] == "online"
+    assert "2 devices" in text
+    meta = env.plugin.api_meta()
+    assert meta["timed"] == {"1h": 3600, "1d": 86400} and meta["quarantine_new"] is False

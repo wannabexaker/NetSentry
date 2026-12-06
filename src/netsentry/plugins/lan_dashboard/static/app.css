@@ -182,7 +182,8 @@ body[data-page="devices"] .tab--devices,
 body[data-page="threats"] .tab--threats,
 body[data-page="library"] .tab--library,
 body[data-page="system"] .tab--system,
-body[data-page="remote"] .tab--remote {
+body[data-page="remote"] .tab--remote,
+body[data-page="smarthome"] .tab--smarthome {
   color: var(--bg);
   background: var(--secure);
 }
@@ -193,6 +194,7 @@ body[data-page="system"] .tab--system .count {
   background: rgba(2, 6, 23, 0.22); color: var(--bg);
 }
 .tab .count:empty { display: none; }
+.tab .tab-short { display: none; }
 /* A badge only ever counts something that needs the owner. */
 .tab .count:not(:empty),
 body[data-page] .tab .count:not(:empty) { background: var(--warn); color: var(--bg); }
@@ -210,6 +212,8 @@ body[data-page] .tab--devices .count:not(:empty) { background: var(--surface-3);
     padding: 6px 2px; font-size: 11px; position: relative;
   }
   .tab .count { position: absolute; top: 2px; right: 6%; padding: 0 5px; font-size: 10px; }
+  .tab .tab-long { display: none; }
+  .tab .tab-short { display: inline; }
 }
 
 /* Narrow phones: room for "⚠ offline — retrying" without wrapping the brand. */

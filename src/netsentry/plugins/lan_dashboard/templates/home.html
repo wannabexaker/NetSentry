@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}NetSentry — Smart home{% endblock %}
+{% block page %}smarthome{% endblock %}
+
+{% block head %}
+<script>try{const t=localStorage.getItem("ns-theme"); if(t) document.documentElement.dataset.theme=t;}catch(e){}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='home.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="hm-head">
+  <div>
+    <h1 class="hm-h1">🏠 Home</h1>
+    <div class="muted small" id="hmSub">Energy from the smart plug{% if internet %} and internet per device{% endif %}</div>
+  </div>
+  <span class="pill" id="plugPill" {% if not energy %}hidden{% endif %}><span class="dot"></span><span id="plugState">checking…</span></span>
+  <span class="hm-spacer"></span>
+  <div class="hm-tools">
+    {% if energy %}
+    <button class="ib" type="button" id="tTables" data-tip="Switch table / chart view" aria-label="Switch table or chart view"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg></button>
+    <a class="ib" href="/api/home/energy.csv" download data-tip="Download energy per day (CSV)" aria-label="Download energy per day as CSV"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>
+    {% endif %}
+    <button class="ib" type="button" id="tTheme" data-tip="Theme: light / dark" aria-label="Switch light or dark theme"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  </div>
+</div>
+
+{% if energy %}
+<p class="hm-note" id="energyNote" hidden></p>
+<section class="hm-tiles" id="tiles" aria-label="Energy now"></section>
+
+<section class="hm-grid hm-grid--wide">
+  <div class="card">
+    <div class="card-title card-title--split">
+      <span>Power <span class="muted small" id="pwSub">last 24 hours · watts</span></span>
+      <span class="seg" id="range"><button type="button" data-r="1h">1 h</button><button type="button" data-r="24h" class="on">24 h</button><button type="button" data-r="7d">7 d</button></span>
+    </div>
+    <div class="hm-chart" id="cPower"></div>
+    <div id="tPower" class="tbl-wrap" hidden></div>
+  </div>
+  <div class="card">
+    <div class="card-title card-title--split"><span>Alerts</span><span class="muted small">last 7 days</span></div>
+    <div id="alerts"></div>
+  </div>
+</section>
+
+<section class="hm-grid">
+  <div class="card">
+    <div class="card-title card-title--split"><span>Energy per day <span class="muted small">last 30 days · kWh (cost in tooltip)</span></span></div>
+    <div class="hm-chart" id="cDays"></div>
+    <div id="tDays" class="tbl-wrap" hidden></div>
+  </div>
+  <div class="card">
+    <div class="card-title card-title--split">
+      <span>Measure a device</span>
+      <span class="hm-measure-ctl">
+        <input class="field hm-name" id="mName" maxlength="40" placeholder="Device name, e.g. Washing machine" aria-label="Device name">
+        <button class="btn btn--sm" type="button" id="mBtn">Start</button>
+      </span>
+    </div>
+    <div class="muted small" id="mSub"></div>
+    <div id="mBody"></div>
+  </div>
+</section>
+
+<section class="hm-grid">
+  <div class="card">
+    <div class="card-title">Past measurements</div>
+    <div class="tbl-wrap">
+      <table class="tbl"><thead><tr><th>Device</th><th>When</th><th class="n">Cycles</th><th class="n">Avg / cycle</th><th class="n">Standby</th><th class="n">Per month*</th></tr></thead>
+        <tbody id="past"></tbody></table>
+    </div>
+    <p class="muted small mt-8" id="pastNote"></p>
+  </div>
+  <div class="card">
+    <div class="card-title card-title--split"><span>Alert rules</span><span class="muted small">sent to Telegram, once each</span></div>
+    <div id="rules"></div>
+    <div class="hm-price">
+      <label for="price" class="muted small">Price per kWh</label>
+      <input class="field hm-price-in" id="price" type="number" min="0" max="5" step="0.001" inputmode="decimal">
+      <button class="btn btn--sm" type="button" id="priceSave">Save</button>
+      <span class="muted small" id="priceMsg" role="status"></span>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if internet %}
+<section class="card hm-internet">
+  <div class="card-title card-title--split">
+    <span>Internet per device <span class="muted small" id="inSub"></span></span>
+    <span class="muted small">same as /internet in Telegram</span>
+  </div>
+  <p class="muted small" id="inLegend">🏠 Home only · 🎯 Filtered · 🚫 Quarantine · 🌐 Online · ⏱ online for now. Allow-lists are edited in Telegram.</p>
+  <p class="hm-msg" id="inMsg" role="status" hidden></p>
+  <div id="inList"></div>
+</section>
+{% endif %}
+
+<div class="hm-sec muted small">
+  <span>✓ Read locally: Pi → router → plug</span>
+  <span>✓ Plug password kept in NetSentry's vault</span>
+  <span>✓ Data stays on the Pi</span>
+  <span>✓ Page reachable only over Tailscale</span>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>window.HOME = {energy: {{ 'true' if energy else 'false' }}, internet: {{ 'true' if internet else 'false' }}};</script>
+<script src="{{ url_for('static', filename='home.js') }}"></script>
+{% endblock %}

@@ -4,6 +4,8 @@ Used to power-cycle a device that has no API of its own — typically the ISP's
 router. The one call that matters is ``cycle``: the plug switches off and
 *itself* switches back on after N seconds, so the power returns even though the
 network (and with it NetSentry's connection to the plug) may be gone meanwhile.
+The energy plugin also reads the plug's meter (``reading``: one
+``Switch.GetStatus``) and may switch it off (``turn_off``) after asking.
 
 Only plain ``http://<address>[:port]`` targets are accepted, and only the fixed
 RPC paths below (and ``/shelly``, the plug's always-open identity page) are
@@ -53,6 +55,43 @@ class PlugState:
     def comes_back_by_itself(self) -> bool:
         """After a mains power cut, will the socket be powered again?"""
         return self.after_power_cut in ("on", "restore_last")
+
+
+@dataclass(frozen=True)
+class PlugReading:
+    """One ``Switch.GetStatus`` answer, as the energy meter uses it.
+
+    Every number is None when the plug did not report it (a plug without a
+    meter, or an older firmware).
+    """
+    on: bool
+    watts: float | None           # apower
+    volts: float | None           # voltage
+    amps: float | None            # current
+    total_wh: float | None        # aenergy.total — the plug's own cumulative counter
+    by_minute_mwh: tuple[float, ...]   # aenergy.by_minute: last complete minutes, mWh
+    temp_c: float | None          # temperature.tC
+
+    @classmethod
+    def from_status(cls, status: dict) -> PlugReading:
+        aenergy = status.get("aenergy") if isinstance(status.get("aenergy"), dict) else {}
+        temp = status.get("temperature") if isinstance(status.get("temperature"), dict) else {}
+        minutes = aenergy.get("by_minute") if isinstance(aenergy.get("by_minute"), list) else []
+        return cls(
+            on=bool(status.get("output")),
+            watts=_num(status.get("apower")),
+            volts=_num(status.get("voltage")),
+            amps=_num(status.get("current")),
+            total_wh=_num(aenergy.get("total")),
+            by_minute_mwh=tuple(v for v in (_num(m) for m in minutes[:3]) if v is not None),
+            temp_c=_num(temp.get("tC")),
+        )
+
+
+def _num(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
 def _sha256(text: str) -> str:
@@ -114,6 +153,10 @@ class ShellyPlug:
             after_power_cut=str(config.get("initial_state") or ""),
         )
 
+    def reading(self) -> PlugReading:
+        """Power, voltage, current, energy counter and temperature — one request."""
+        return PlugReading.from_status(self._rpc("Switch.GetStatus"))
+
     def cycle(self, off_seconds: int) -> None:
         """Switch off now; the plug switches itself back on after ``off_seconds``."""
         seconds = max(3, min(int(off_seconds), 120))
@@ -121,6 +164,10 @@ class ShellyPlug:
 
     def turn_on(self) -> None:
         self._rpc("Switch.Set", on="true")
+
+    def turn_off(self) -> None:
+        """Switch off and stay off (unlike :meth:`cycle`)."""
+        self._rpc("Switch.Set", on="false")
 
     def come_back_on_after_power_cut(self) -> None:
         """Make the socket power up again when mains returns (it must, for a router)."""

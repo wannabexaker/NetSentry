@@ -415,6 +415,15 @@ class PowerPlugin(Plugin):
         self.log.error("Internet did not come back within %d s of the ISP router "
                        "power-cycle", int(self._internet_wait_s))
 
+    def plug_client(self) -> ShellyPlug | None:
+        """The configured plug for other plugins (the energy meter), reached the
+        same way as here — directly or through the one router forward — with the
+        vault password. None when no plug is configured; raises PlugError when
+        the router would not set up the path. Each call may ask the router for
+        the forward, so callers keep the client and ask again only after failures.
+        """
+        return self._plug() if self._plug_host else None
+
     def has_isp_plug(self) -> bool:
         """True when the internet (ISP) router can be restarted through a plug."""
         return bool(self._plug_host)

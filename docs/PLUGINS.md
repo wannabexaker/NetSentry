@@ -687,6 +687,45 @@ in-memory `#ref`. Allow-list entries: host names, IPv4 addresses, IPv4 networks
 | `quarantine_new` | bool | `false` | Quarantine unnamed new devices; the `/internet` switch wins once tapped |
 | `alert_cooldown_h` | float | `24` | Hours before the same device + destination is reported again |
 
+## `energy`
+
+`/energy` and `/home` (guide: [Energy](ENERGY.md)). Reads the Shelly plug of
+`power.isp_plug` (`PowerPlugin.plug_client()`: same address, router forward
+and vault password) with one `Switch.GetStatus` every `interval_s` (10 s) in
+its own thread; energy from `aenergy.total` deltas (a counter that goes back =
+the plug restarted), spread per minute and hour. SQLite `energy/energy.db`
+(WAL): `samples` 7 days, `minutes` 60 days, `hours` for good, `sessions`,
+`cycles`, `alerts` (90 days); pruned daily. Device measurements (one at a time,
+survive a restart) split running / standby at `standby_w` and find cycles
+(above the threshold for at least `min_cycle_s`, dips shorter than
+`cycle_end_after_s` do not end one). Alerts, each switchable and sent once per
+episode: unusually high use (day vs 30-day median; sustained high power),
+cycle too long, left on at night (with `⏻ Turn off…` → confirm →
+`Switch.Set on=false`), plug unreachable (also `/health`; the self-check
+watchdog sends the recovery when it runs), daily summary line in the morning
+briefing (off by default). Price per kWh (±0.01/±0.05 buttons, typed, or back to
+the configured value) and the switches are kept in `energy/state.json` (0600)
+with the alert episodes. `/health`: `Energy: plug readings`,
+`Energy: database writable`. Dashboard page `/smarthome` and `/api/home/*`
+(see `lan_dashboard`). Button data stays within 64 bytes (device names travel
+as in-memory refs). Off by default.
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `interval_s` | float | `10` | Seconds between readings (at least 5) |
+| `price_per_kwh` | float | `0.18` | Until changed from Telegram / the dashboard |
+| `currency` | str | `€` | |
+| `standby_w` | float | `5` | Below = standby |
+| `min_cycle_s` | float | `120` | Time above the threshold that makes a cycle |
+| `cycle_end_after_s` | float | `300` | Time below it that ends a cycle |
+| `high_use_factor` / `high_use_hour` | float / int | `2` / `18` | Day above factor × 30-day median, checked from this hour |
+| `high_power_w` / `high_power_min` | float | `2500` / `10` | Sustained high power |
+| `long_cycle_h` | float | `3` | Or 2× the device's usual cycle |
+| `night` / `left_on_w` / `left_on_h` | str / float / float | `00:00-07:00` / `20` / `4` | Left on at night |
+| `unreachable_min` | float | `10` | No reading for this long |
+| `raw_days` / `minute_days` | float | `7` / `60` | Retention |
+| `alerts` | dict | all on but `daily_summary` | Default switches |
+
 ## `menu`
 
 `/menu` shows every registered command as buttons, grouped by area; tapping one
@@ -910,6 +949,7 @@ sections (six with Remote), laid out for a phone first:
 | **Threats** | Findings, detectors on/off, domains with notes; trust a domain (a false alarm) or stop trusting it |
 | **Library** | Saved videos and repositories |
 | **System** | Is every monitor running (problems first), router load and uptime, Pi-hole totals for today, the guest password schedule and who keeps their own, and every scheduled job with its next run and how the last one went |
+| **Smart home** | Only when [`energy`](#energy) or [`device_modes`](#device_modes) is loaded (`/smarthome`, "House" on a phone): energy tiles, power chart (1 h / 24 h / 7 d), energy per day with cost and median, device measurement, past measurements, energy alerts and their switches, price, CSV download, light/dark; the `/internet` devices with the same mode buttons (device_modes' own `set_mode` / `online_for`). API under `/api/home/*`: session cookie on every route, writes JSON-only (415 otherwise) — see [Energy](ENERGY.md#dashboard-smart-home-smarthome) |
 | **Remote** | Only when [`remote_keyboard`](#remote_keyboard) is configured: keyboard, special keys and touchpad for the PC, disarmed until you arm it |
 
 Every page shares one status pill in the header — `live` (the Devices stream),

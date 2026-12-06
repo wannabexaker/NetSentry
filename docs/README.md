@@ -26,6 +26,8 @@ new host and Operations for an existing deployment.
   companies, when, and how much Pi-hole blocked; our own tracker list.
 - [Internet per device](DEVICE_MODES.md) — `/internet`: Home only, Filtered,
   Quarantine or timed Online per device; the router rules, and how to undo them.
+- [Energy](ENERGY.md) — `/energy`, `/home` and the dashboard's Smart home page:
+  what the smart plug's device uses and costs, device measurements, alerts.
 - [Security](SECURITY.md) — operator threat model and deployment controls.
 - [Threat model](THREAT_MODEL.md) — adversarial view: threats mapped to controls.
 

@@ -680,14 +680,45 @@ class DeviceModesPlugin(Plugin):
 
     # ─── screens ─────────────────────────────────────────────────
 
+    def _listed(self, st: dict, addresses: dict[str, tuple[str, str]]) -> list[str]:
+        """The devices `/internet` lists: those with a mode first, then by name."""
+        devices = st.get("devices") or {}
+        return sorted(set(addresses) | {m for m in devices if _norm(m)},
+                      key=lambda m: (devices.get(m, {}).get("mode", ONLINE) == ONLINE,
+                                     self._name(m).lower()))
+
+    def api_devices(self) -> list[dict[str, Any]]:
+        """The `/internet` list as data (the dashboard's Internet card): same
+        devices, same order, same names."""
+        with self._lock:
+            st = self._load()
+        devices = st.get("devices") or {}
+        addresses = self._addresses()
+        now = self._now()
+        out = []
+        for m in self._listed(st, addresses):
+            rec = devices.get(m) or {}
+            until = float(rec.get("free_until") or 0)
+            out.append({"mac": m, "name": self._name(m), "ip": addresses.get(m, ("", ""))[0],
+                        "mode": str(rec.get("mode") or ONLINE),
+                        "online_until": until if until > now else None,
+                        "allow": len(rec.get("allow") or [])})
+        return out
+
+    def api_meta(self) -> dict[str, Any]:
+        """What the dashboard shows around the list."""
+        with self._lock:
+            on = self._quarantine_on(self._load())
+        return {"networks": [str(n) for n in self._networks], "quarantine_new": on,
+                "labels": dict(LABELS), "meaning": dict(MEANING),
+                "timed": {"1h": TIMED_KEYS["1"], "1d": TIMED_KEYS["D"]}}
+
     def list_screen(self) -> tuple[str, list]:
         with self._lock:
             st = self._load()
         devices = st.get("devices") or {}
         addresses = self._addresses()
-        macs = sorted(set(addresses) | {m for m in devices if _norm(m)},
-                      key=lambda m: (devices.get(m, {}).get("mode", ONLINE) == ONLINE,
-                                     self._name(m).lower()))
+        macs = self._listed(st, addresses)
         out = [ui.title("🚦", "Internet per device", ui.plural(len(macs), "device"))]
         out.append("🏠 Home only · 🎯 Filtered · 🚫 Quarantine · 🌐 Online · ⏱ online for now")
         if not self._networks:

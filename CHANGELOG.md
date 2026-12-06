@@ -2,6 +2,33 @@
 
 All notable changes to NetSentry.
 
+## [0.43.0] — 2026-12-06
+
+### Added
+
+- **Energy** (`energy`, `/energy`, off by default): the Shelly plug configured
+  for `power` is read every 10 s (`Switch.GetStatus`, same address, router
+  forward and vault password as `/restart`). Energy comes from the plug's own
+  counter (a counter reset after a plug restart is handled), stored in SQLite
+  (`energy/energy.db`, WAL): readings 7 days, per minute 60 days, per hour for
+  good. `/energy` shows now / today / this month (with an end-of-month
+  estimate) / 12 months in kWh and money.
+- **Measure a device**: start with a name, stop for the result — kWh, cost,
+  average and peak, running vs standby, every cycle, a monthly projection.
+- **Energy alerts**, each switchable, once per episode: unusually high use,
+  cycle running too long, left on at night (with `⏻ Turn off…`, asks first),
+  plug unreachable (also `/health`), and an optional morning-briefing line.
+- Price per kWh from Telegram (buttons or typed) and the dashboard.
+- **`/home`**: Energy and Internet per device on one screen.
+- **Dashboard "Smart home" page** (`/smarthome`): tiles, power chart with a
+  crosshair (1 h / 24 h / 7 d), energy per day with cost and median, measuring,
+  past measurements, alerts and their switches, price, table view, CSV, light /
+  dark — and the `/internet` devices with the same mode buttons. API under
+  `/api/home/*`, cookie-authenticated, writes JSON-only.
+- `ShellyPlug.reading()` / `turn_off()`, `PowerPlugin.plug_client()`,
+  `DeviceModesPlugin.api_devices()` / `api_meta()`.
+- Docs: [Energy](docs/ENERGY.md).
+
 ## [0.42.0] — 2026-12-06
 
 ### Added

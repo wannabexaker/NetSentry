@@ -204,6 +204,9 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/sites` | `site_watch` | Web apps up or down, version, response time |
 | `/access` | `access` | How to reach and manage this host; steps to add a computer |
 | `/settings` | `settings` | Job schedules and notification mode |
+| `/internet` | `device_modes` | Internet per device: home only, filtered, quarantine, online for a while ([guide](docs/DEVICE_MODES.md)) |
+| `/energy` | `energy` | Smart-plug energy and cost, measure a device, alerts ([guide](docs/ENERGY.md)) |
+| `/home` | `energy` | Home: energy and internet per device in one screen |
 | `/restart` | `power` | Restart router, Pi, NetSentry or the ISP router (smart plug) |
 | `/maintenance` | `maintenance` | Upgrade and clean up the Pi; needs the root helper ([install](docs/INSTALL.md)) |
 | `/pc` | `workstation` | Gaming PC status, wake, sleep, shut down, restart ([guide](docs/WORKSTATION.md)) |

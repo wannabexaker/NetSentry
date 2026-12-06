@@ -147,6 +147,16 @@ class MorningBriefingPlugin(Plugin):
             except Exception:
                 self.log.exception("privacy summary failed")
 
+        # And yesterday's energy, when the owner switched that line on.
+        energy = ui.plugin_named(self.ctx, "energy")
+        if energy is not None:
+            try:
+                line = energy.summary_line()
+                if line:
+                    lines.append(line)
+            except Exception:
+                self.log.exception("energy summary failed")
+
         buttons = ui.rows(
             ([ui.button("🩺 Full check", "self_check:full")] if checker is not None else [])
             + ui.command_row(self.ctx, ("📊 Network now", "/status")))

@@ -147,7 +147,8 @@ def _safe_next(nxt: str) -> str:
     """Whitelist the post-/auth redirect target to a known local dashboard path,
     so the ?next= deep-link param can't be abused for an open redirect."""
     nxt = (nxt or "/").strip()
-    if re.fullmatch(r"/(finding/NS-[A-Z]+-\d+|threats|library|devices|system|remote)?", nxt):
+    if re.fullmatch(r"/(finding/NS-[A-Z]+-\d+|threats|library|devices|system|remote|smarthome)?",
+                    nxt):
         return nxt
     return "/"
 
@@ -577,7 +578,107 @@ class LanDashboardPlugin(Plugin):
             return jsonify(p.api_repos() if p else [])
 
         self._add_remote_routes(app)
+        self._add_home_routes(app)
         return app
+
+    # ─── smart home: energy (energy plugin) + internet per device ──
+
+    def _add_home_routes(self, app: Flask) -> None:
+        """``/smarthome`` and ``/api/home/*``. Every route checks the session
+        cookie first. Writes are JSON POSTs only (415 otherwise): the cookie is
+        SameSite=Lax, so another site cannot send it with a POST, and a JSON
+        body would need a CORS preflight this app never answers. Internet modes
+        go through device_modes' own ``set_mode`` / ``online_for`` — the same
+        checks and the same router writes as the Telegram buttons."""
+
+        @app.context_processor
+        def home_nav() -> dict[str, Any]:
+            return {"home_enabled": self._energy() is not None
+                    or self._plugin("device_modes") is not None}
+
+        def json_input() -> dict[str, Any]:
+            self._require_auth()
+            if not request.is_json:
+                abort(415)
+            return self._json_body()
+
+        def energy_or_404():
+            self._require_auth()
+            energy = self._energy()
+            if energy is None:
+                abort(404)
+            return energy
+
+        @app.get("/smarthome")
+        def smarthome_page() -> str:
+            self._require_auth()
+            return render_template("home.html", energy=self._energy() is not None,
+                                   internet=self._plugin("device_modes") is not None)
+
+        @app.get("/api/home/energy")
+        def api_home_energy() -> Response:
+            return jsonify(energy_or_404().api_summary())
+
+        @app.get("/api/home/power")
+        def api_home_power() -> Response:
+            return jsonify(energy_or_404().api_power(str(request.args.get("range", "24h"))))
+
+        @app.get("/api/home/energy.csv")
+        def api_home_energy_csv() -> Response:
+            body = energy_or_404().days_csv()
+            return Response(body, mimetype="text/csv", headers={
+                "Content-Disposition": "attachment; filename=energy-per-day.csv",
+                "Cache-Control": "no-store"})
+
+        @app.post("/api/home/measure")
+        def api_home_measure() -> Response:
+            data = json_input()
+            energy = energy_or_404()
+            return jsonify(energy.api_measure(str(data.get("action", "")),
+                                              str(data.get("name", ""))[:80]))
+
+        @app.post("/api/home/rule")
+        def api_home_rule() -> Response:
+            data = json_input()
+            energy = energy_or_404()
+            ok = energy.set_alert(str(data.get("key", "")), data.get("on") is True)
+            return jsonify({"ok": ok, "rules": energy.rules()})
+
+        @app.post("/api/home/price")
+        def api_home_price() -> Response:
+            data = json_input()
+            energy = energy_or_404()
+            value = data.get("price")
+            ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+                  and energy.set_price(float(value)))
+            return jsonify({"ok": bool(ok), "price": energy.price})
+
+        def modes_or_404():
+            self._require_auth()
+            modes = self._plugin("device_modes")
+            if modes is None or not hasattr(modes, "api_devices"):
+                abort(404)
+            return modes
+
+        @app.get("/api/home/internet")
+        def api_home_internet() -> Response:
+            modes = modes_or_404()
+            return jsonify({"devices": modes.api_devices(), **modes.api_meta()})
+
+        @app.post("/api/home/internet")
+        def api_home_internet_set() -> Response:
+            data = json_input()
+            modes = modes_or_404()
+            mac, mode = str(data.get("mac", "")), str(data.get("mode", ""))
+            timed = modes.api_meta()["timed"]
+            if mode in timed:
+                ok, message = modes.online_for(mac, int(timed[mode]), by="dashboard")
+            else:
+                ok, message = modes.set_mode(mac, mode, by="dashboard")
+            return jsonify({"ok": bool(ok), "message": str(message)})
+
+    def _energy(self):
+        return self._plugin("energy")
 
     # ─── remote keyboard and mouse (delegates to remote_keyboard) ──
 
