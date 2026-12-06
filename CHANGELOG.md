@@ -2,6 +2,17 @@
 
 All notable changes to NetSentry.
 
+## [0.41.2] — 2026-12-06
+
+### Added
+
+- **Docs: run NetSentry as a dedicated user.** `docs/INSTALL.md` has a new
+  section on moving the service off your login user onto a `netsentry` system
+  user with no sudo, no Docker and no home access: where the code, state and
+  keys go, the unit changes, the root-helper path, and the one trap
+  (absolute `/home/…` paths in `config.yaml` or the vault stop working under
+  `ProtectHome=yes`). No code change; existing installs keep working as they are.
+
 ## [0.41.1] — 2026-12-05
 
 ### Fixed

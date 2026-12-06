@@ -137,6 +137,102 @@ The GitHub plugin now defaults to
 outside these roots, add that exact path to `ReadWritePaths`, run
 `systemctl daemon-reload`, and restart the service.
 
+## Optional: run NetSentry as a dedicated user
+
+The template runs NetSentry as your login user. On a machine that also hosts
+other things, a separate system user is safer: a bug or a compromised plugin
+then has no sudo, no Docker socket and no access to your home folder. Nothing
+in NetSentry depends on which user runs it; only the paths move.
+
+The steps below assume the code lives in `~/NetSentry` and is installed with
+the venv layout above. Replace `<you>` with your login user.
+
+1. Create the user: no password, no login shell, no `authorized_keys`, home in
+   `/var/lib/netsentry`. Add the groups for the features you use: `pihole`
+   (Pi-hole database and API password), and on a HIDway host `hidway-ops`
+   (`/hidway`) and `hidway-inject` (`/keyboard`). Never add it to `sudo` or
+   `docker`.
+
+   ```bash
+   sudo useradd --system --user-group --home-dir /var/lib/netsentry --create-home --shell /usr/sbin/nologin netsentry
+   sudo usermod -aG pihole netsentry
+   sudo chmod 0750 /var/lib/netsentry
+   ```
+
+2. Move the code where the new user can read it but not change it, and keep a
+   symlink so your own update commands still work:
+
+   ```bash
+   sudo systemctl stop netsentry
+   sudo mv ~/NetSentry /opt/netsentry && ln -s /opt/netsentry ~/NetSentry
+   sudo chown -R <you>: /opt/netsentry && sudo chmod -R a+rX,go-w /opt/netsentry
+   ```
+
+   Then reinstall from the new path so nothing points into your home folder: a
+   venv keeps absolute paths, so recreate it (`python3 -m venv --clear
+   /opt/netsentry/.venv`, then `/opt/netsentry/.venv/bin/python -m pip install
+   /opt/netsentry`); a system-wide editable install is redone with `sudo pip
+   install -e /opt/netsentry`.
+
+3. Copy the state, keys and backups to the new home, then hand them over.
+   Copy rather than move: the originals are your way back.
+
+   ```bash
+   sudo mkdir -p /var/lib/netsentry/.config /var/lib/netsentry/.local/share /var/lib/netsentry/.ssh /var/lib/netsentry/backups
+   sudo cp -a ~/.config/netsentry /var/lib/netsentry/.config/
+   sudo cp -a ~/.local/share/netsentry /var/lib/netsentry/.local/share/
+   sudo cp -a ~/.ssh/<router-key> ~/.ssh/known_hosts /var/lib/netsentry/.ssh/
+   sudo cp -a ~/backups/netsentry ~/backups/router /var/lib/netsentry/backups/
+   sudo chown -R netsentry: /var/lib/netsentry
+   sudo chmod 700 /var/lib/netsentry/.ssh && sudo sh -c 'chmod 600 /var/lib/netsentry/.ssh/*'
+   ```
+
+   Copy every other outbound key a plugin uses as well (for example the
+   workstation key). `~/…` paths in `config.yaml` resolve to the new home on
+   their own. **Absolute paths do not:** check `config.yaml` *and the vault*
+   for `/home/<you>/…` (a router `ssh_key: ${vault:SSH_KEY}` holding an
+   absolute path is the usual one) and change them to `~/…` or
+   `/var/lib/netsentry/…`. With `ProtectHome=yes` a forgotten home path makes
+   the router unreachable.
+
+4. Edit `/etc/systemd/system/netsentry.service`:
+
+   ```ini
+   User=netsentry
+   Group=netsentry
+   SupplementaryGroups=pihole
+   WorkingDirectory=/opt/netsentry
+   ProtectHome=yes
+   ReadWritePaths=/var/lib/netsentry
+   ```
+
+   Keep the existing `ReadWritePaths=-/var/lib/hidway/inbox` line,
+   `NoNewPrivileges` and the capabilities. Point `ExecStart` at the new venv if
+   you use one.
+
+5. If the root helper is installed, its two units name the request file by
+   path. Point them at the new home:
+
+   ```bash
+   sudo sed -i 's#/home/<you>/\.local/share/netsentry#/var/lib/netsentry/.local/share/netsentry#' /etc/systemd/system/netsentry-power.path /etc/systemd/system/netsentry-power.service
+   ```
+
+6. Start and check:
+
+   ```bash
+   sudo systemctl daemon-reload && sudo systemctl restart netsentry-power.path && sudo systemctl start netsentry
+   ps -o user= -p "$(systemctl show -p MainPID --value netsentry)"
+   sudo journalctl -u netsentry -n 100 --no-pager
+   ```
+
+   The process should run as `netsentry`, the log should show no
+   `ssh exit 255` from the router, and `/health` should be all green.
+
+**Afterwards:** your own login still deploys (it owns `/opt/netsentry`), but
+NetSentry's files are now read with `sudo`. To go back, restore the unit files
+you edited, remove the symlink and move the code back. The copies in your home
+folder were never changed.
+
 ## Dashboard firewall assumptions
 
 The dashboard uses an ephemeral URL token, but the token is not a substitute
@@ -191,7 +287,8 @@ When updating from a version before 0.37.0 the units already exist: copy the
 script and create the folders as above, reinstall both units, then
 `sudo systemctl daemon-reload && sudo systemctl restart netsentry-power.path`.
 
-The path unit watches `~/.local/share/netsentry/power/request`; the service
+The path unit watches `~/.local/share/netsentry/power/request` (the service
+user's home; see the dedicated-user section above if that is not `/home`); the service
 runs the helper, which deletes the file first and acts only on one word from a
 fixed list (`reboot`, `refresh`, `upgrade`, `prune`, `tidy`, `kernels-plan`,
 `kernels`, `eeprom`, `status`, `health`, `dns-plain`, `dns-encrypted` — the

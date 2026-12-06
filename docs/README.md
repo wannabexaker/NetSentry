@@ -6,7 +6,7 @@ new host and Operations for an existing deployment.
 
 ## Operator guides
 
-- [Installation](INSTALL.md) — host, vault, config, systemd, and upgrade.
+- [Installation](INSTALL.md) — host, vault, config, systemd, upgrade, and running as a dedicated user.
 - [Operations](OPERATIONS.md) — service control, logs, secrets, plugin toggles,
   and backups.
 - [Guest WiFi rotation](GUEST_WIFI.md) — RouterOS profile/inline behavior,
