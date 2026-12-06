@@ -292,6 +292,10 @@ class EnergyPlugin(Plugin):
             self._error = str(e)
             return None
         if self._plug is None:
+            # Not a router failure: at start-up the power plugin may not be
+            # reachable yet (plugins are linked after all have loaded), so look
+            # again on the next tick instead of waiting PLUG_RETRY_S.
+            self._plug_at = 0.0
             self._error = "no smart plug is configured (power → isp_plug)"
         else:
             self._has_plug = True
