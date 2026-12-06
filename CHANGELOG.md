@@ -2,6 +2,38 @@
 
 All notable changes to NetSentry.
 
+## [0.42.0] — 2026-12-06
+
+### Added
+
+- **Internet per device** (`device_modes`, `/internet`, under Security in
+  `/menu`, and a `🚦 Internet` button on `/lan`): each device gets 🌐 Online
+  (default, no rule), 🏠 Home only (Pi-hole / home server and the router),
+  🎯 Filtered (that plus its own allow-list of host names / IPv4 addresses /
+  networks) or 🚫 Quarantine (the router only), and 🌐 Online for 1 h / 1 day
+  as a break the router ends by itself (`ns-free` list with `timeout=`). Rules
+  in the router's forward chain match only new connections from the device's
+  MAC, sit in one block at the top kept in order by a disabled anchor rule,
+  carry a `netsentry-mode` comment, and are read back after every write; every
+  change cuts the device's open connections. The state file is the source of
+  truth: at start and every 10 minutes missing rules are written back, orphans
+  and expired timed-online entries removed, an out-of-order block rebuilt. No
+  device in a mode = no rules on the router.
+- The allow-list screen suggests what the device used in the last 24 hours:
+  names from the privacy map, resolvers from the Pi-hole bypass sampler,
+  destinations the mode rules refused. Entries can also be typed.
+- Refused connections are read from the router log (rate-limited log rules)
+  every 5 minutes: one silent message per device and destination a day, with
+  `✅ Allow` (adds it, switches to Filtered) and `🔕 Ignore`.
+- **Quarantine for new devices** (off by default, a switch on `/internet`): an
+  unnamed device first seen on a configured network starts in Quarantine, with
+  `🏷 Name it & allow (home only)` / `🚫 Keep in quarantine`.
+- `apply_modes()` sets many devices at once — the hook for house-wide modes.
+- `privacy.recent_domains()` and `dns_privacy.recent_destinations()` for
+  other plugins.
+- Docs: [Internet per device](docs/DEVICE_MODES.md), with the exact rules and
+  how to remove them by hand.
+
 ## [0.41.2] — 2026-12-06
 
 ### Added

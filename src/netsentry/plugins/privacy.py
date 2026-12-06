@@ -575,6 +575,33 @@ class PrivacyPlugin(Plugin):
             return f"\n{ui.ATTENTION} Pi-hole's database can't be read right now."
         return ""
 
+    # ─── for other plugins ───────────────────────────────────────
+
+    def recent_domains(self, mac: str, ip: str = "", hours: int = 24) -> list[str]:
+        """Names a device (by MAC, else IP) was counted looking up in the last
+        ``hours``, most-called first. Only what this map counts (tracker /
+        catalogued / blocked names), not every lookup."""
+        keys = {k for k in (mac.upper() if mac else "", ip) if k}
+        if not keys:
+            return []
+        with self._lock:
+            store = self._load().get("days")
+        if not isinstance(store, dict):
+            return []
+        now = self._now()
+        cutoff = now - hours * 3600
+        days = max(1, int(hours // 24) + 1)
+        counts: dict[str, int] = {}
+        for dev in tm.summarize(store, days, datetime.fromtimestamp(now).date()):
+            if dev.key not in keys:
+                continue
+            for c in dev.companies.values():
+                if c.last < cutoff:
+                    continue
+                for domain, n in c.domains.items():
+                    counts[domain] = counts.get(domain, 0) + n
+        return [d for d, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
     # ─── morning briefing, /health ───────────────────────────────
 
     def summary_line(self) -> str:

@@ -282,13 +282,17 @@ class LanScannerPlugin(Plugin):
         name = self.ctx.name
         views = [("all", "🗂 All devices"), ("unknown", "❓ Unnamed"),
                  ("known", "🏷 Named")]
-        return [
+        rows = [
             [{"text": label, "callback_data": f"{name}:view:{key}"}
              for key, label in views if key != current],
             [{"text": "🛰 Ping sweep", "callback_data": f"{name}:ping:-"},
              {"text": "🖥 Dashboard", "callback_data": f"{name}:dash:-"}],
-            ui.nav_row(),
         ]
+        if ui.plugin_named(self.ctx, "device_modes") is not None:
+            # per-device internet (Home only / Filtered / Quarantine) lives there
+            rows.append([ui.button("🚦 Internet", "device_modes:L")])
+        rows.append(ui.nav_row())
+        return rows
 
     def _send_name_buttons(self, chat_id: int, items: list[dict[str, Any]]) -> None:
         """One button per unnamed device: tap, then reply with a name."""

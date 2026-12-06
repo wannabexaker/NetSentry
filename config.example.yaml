@@ -286,6 +286,14 @@ plugins:
       # bypass_keep_days: 30
       # bypass_fail_threshold: 5                # failed router reads before /health lists it
 
+  - name: device_modes                # /internet: per-device internet (docs/DEVICE_MODES.md)
+    enabled: false                    # writes firewall rules on the router only when a device gets a mode
+    config:
+      networks: ["10.0.0.0/24"]       # whose devices /internet lists (e.g. the IoT subnet)
+      home_addresses: ["192.0.2.10"]  # what "Home only" may still reach (Pi-hole / home server)
+      quarantine_new: false           # unnamed new devices start in quarantine (switch on /internet)
+      alert_cooldown_h: 24            # same device + destination reported again after this
+
   - name: health_monitor
     enabled: true
     config:

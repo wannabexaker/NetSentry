@@ -630,6 +630,63 @@ and kind: name (owner's name → DHCP host name → `unnamed device <ip> (MAC
 aa:bb:cc…)`), destinations, samples, active hours (`mostly 02:00–05:00`), last
 seen, then a legend. Nothing on the router is changed.
 
+## `device_modes`
+
+`/internet`: per-device internet — 🌐 Online (no rule), 🏠 Home only, 🎯 Filtered,
+🚫 Quarantine, and 🌐 Online for 1 h / 1 day (guide and exact router rules:
+[Internet per device](DEVICE_MODES.md)). Rules go in `/ip firewall filter`
+chain `forward`, match `connection-state=new src-mac-address=<MAC>` and carry
+the comment `netsentry-mode <id> <mode>` (`<id>` = MAC, lower case, no colons);
+they sit in one block at the top: `netsentry-mode free` (accept
+`src-address-list=ns-free`), the device rules, and a disabled
+`netsentry-mode anchor` every device rule is placed before. Home only and
+Filtered drop NEW connections whose destination is not on `ns-home`; Filtered
+first accepts its `ns-allow-<id>` list; Quarantine drops every NEW connection.
+Each drop has a rate-limited log rule (`limit=6/1m,3:packet`, prefix
+`NS-MODE-<id>` / `NS-QUAR-<id>`) in front. Timed online = the device's IP on
+`ns-free` with `timeout=`. Every change cuts the device's open connections
+(`/ip firewall connection remove`) and is read back; failures change nothing.
+Router methods: `Router.device_mode_apply / _allow / _home / _free / _unfree /
+_drop_connections / _clear / _snapshot / _blocks` (MikroTik over SSH; the base
+class answers "failed"/None).
+
+`device_modes.reconcile` (`*/10 * * * *`, and once at start) reads all
+`netsentry-mode` rules and list entries in one call and fixes the router to
+match `state.json`: missing or changed rules and allow-lists are written,
+rules and lists of devices without a mode removed, stale `ns-free` entries
+removed, an out-of-order block (a static rule above the anchor, a missing or
+doubled anchor / free rule, a device rule outside the block) rebuilt from
+scratch — its own rules only. No device in a mode = no rules and no lists.
+`device_modes.poll` (`*/5 * * * *`): ends timed online periods (removes the
+`ns-free` entry, cuts connections, one `info` message); reads
+`/log print where message~"NS-(MODE|QUAR)-"` past a stored cursor and sends one
+silent `info` message per device listing up to 4 new destinations (each device
++ destination at most once per `alert_cooldown_h`), with `✅ Allow <dst>`
+(adds it, switches to Filtered) and `🔕 Ignore` (mutes that device +
+destination); records the refused destinations per device (last 20) as
+allow-list suggestions; and, with quarantine of new devices on, puts a device
+first seen on `networks` with no `/lan` name and no mode in Quarantine (one
+`attention` message with `🏷 Name it & allow (home only)` / `🚫 Keep in
+quarantine`). Every change publishes `router.config.expected_change`.
+`apply_modes({MAC: mode})` sets many devices at once (for house-wide modes).
+`/health`: `Internet modes: router reachable`, `Internet modes: rules on the
+router match` (only while a device has a mode).
+
+State `state.json` (mode 0600): `devices` → MAC → `mode`, `allow`, `free_until`,
+`free_ip`, `changed`, `by`; `seen` (MAC → last seen on `networks`, 90 days);
+`quarantine_new` (the switch, once tapped); `log_cursor`; `alerted`, `muted`,
+`alerts` (button tokens, 7 days); `tried` (refused destinations per device).
+Button data stays within 64 bytes; a long allow-list entry travels as an
+in-memory `#ref`. Allow-list entries: host names, IPv4 addresses, IPv4 networks
+`/8` or narrower; at most 32 per device. Off by default.
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `networks` | list | `[]` | Subnets whose devices `/internet` lists and watches for new devices |
+| `home_addresses` | list | `[]` | Addresses on `ns-home` (what Home only may reach), at most 16 |
+| `quarantine_new` | bool | `false` | Quarantine unnamed new devices; the `/internet` switch wins once tapped |
+| `alert_cooldown_h` | float | `24` | Hours before the same device + destination is reported again |
+
 ## `menu`
 
 `/menu` shows every registered command as buttons, grouped by area; tapping one

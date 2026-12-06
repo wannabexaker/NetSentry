@@ -24,6 +24,8 @@ new host and Operations for an existing deployment.
   and which devices bypass Pi-hole.
 - [Privacy map](PRIVACY.md) — `/privacy`: which devices call home, to which
   companies, when, and how much Pi-hole blocked; our own tracker list.
+- [Internet per device](DEVICE_MODES.md) — `/internet`: Home only, Filtered,
+  Quarantine or timed Online per device; the router rules, and how to undo them.
 - [Security](SECURITY.md) — operator threat model and deployment controls.
 - [Threat model](THREAT_MODEL.md) — adversarial view: threats mapped to controls.
 

@@ -16,6 +16,7 @@ from netsentry.plugins.access import AccessPlugin
 from netsentry.plugins.ai_control import AiControlPlugin
 from netsentry.plugins.channel_scan import ChannelScanPlugin
 from netsentry.plugins.config_backup import ConfigBackupPlugin
+from netsentry.plugins.device_modes import DeviceModesPlugin
 from netsentry.plugins.dns_privacy import DnsPrivacyPlugin
 from netsentry.plugins.github_explorer import GithubExplorerPlugin
 from netsentry.plugins.guest_wifi_rotator import GuestWifiRotatorPlugin
@@ -46,7 +47,8 @@ from netsentry.plugins.youtube_bookmarks import YoutubeBookmarksPlugin
 
 CHAT = 42
 ALL_PLUGIN_CLASSES = [
-    AccessPlugin, AiControlPlugin, ChannelScanPlugin, ConfigBackupPlugin, DnsPrivacyPlugin,
+    AccessPlugin, AiControlPlugin, ChannelScanPlugin, ConfigBackupPlugin, DeviceModesPlugin,
+    DnsPrivacyPlugin,
     GithubExplorerPlugin, HidwayOpsPlugin,
     GuestWifiRotatorPlugin,
     LanDashboardPlugin, LanScannerPlugin, LocatorPlugin, MaintenancePlugin, MenuPlugin,

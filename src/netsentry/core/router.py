@@ -17,7 +17,7 @@ import socket
 import subprocess
 import threading
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 log = logging.getLogger(__name__)
@@ -388,6 +388,264 @@ def dns_connections_command(doh_ips: tuple[str, ...] = ()) -> str:
     return f"/ip firewall connection print terse without-paging where ({where})"
 
 
+# ─── per-device internet modes (the pure part) ───────────────────
+# Every rule and address-list entry NetSentry writes for these carries a comment
+# starting with MODE_COMMENT; nothing without it is ever touched.
+
+MODE_COMMENT = "netsentry-mode"
+MODE_ANCHOR = f"{MODE_COMMENT} anchor"
+MODE_FREE = f"{MODE_COMMENT} free"
+MODE_HOME = f"{MODE_COMMENT} home"
+HOME_LIST = "ns-home"
+FREE_LIST = "ns-free"
+DEVICE_MODES = ("home", "filtered", "quarantine")
+MODE_RULES = {"home": 2, "filtered": 3, "quarantine": 2}   # rules per device and mode
+MODE_LOG_LIMIT = "6/1m,3:packet"     # log lines per device rule, so a chatty device
+                                     # cannot flush the router's in-memory log
+MAX_ALLOW_ENTRIES = 32
+MAX_HOME_ADDRESSES = 16
+MIN_FREE_SECONDS = 60
+MAX_FREE_SECONDS = 7 * 86400
+_MACID_RE = re.compile(r"^[0-9a-f]{12}$")
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_MODE_BLOCK_RE = re.compile(
+    r"NS-(MODE|QUAR)-([0-9a-f]{12}).*?proto (\w+).*?"
+    r"(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?->(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?")
+
+
+def mac_id(mac: str) -> str | None:
+    """``AA:BB:CC:DD:EE:FF`` → ``aabbccddeeff`` (rule comments, list names, log
+    prefixes, button data); None for a malformed MAC."""
+    m = _valid_mac(mac)
+    return m.replace(":", "").lower() if m else None
+
+
+def mac_from_id(macid: str) -> str | None:
+    """The inverse of :func:`mac_id`; None for anything that isn't one."""
+    if not _MACID_RE.match(macid or ""):
+        return None
+    return ":".join(macid[i:i + 2] for i in range(0, 12, 2)).upper()
+
+
+def allow_entry(value: str) -> str | None:
+    """A destination as an address list holds it: an IPv4 address, an IPv4
+    network (``/8`` or narrower) or a host name (the router resolves it itself).
+    None for anything else — nothing unvalidated reaches a router command."""
+    v = (value or "").strip().lower().rstrip(".")
+    if not v or len(v) > 253:
+        return None
+    try:
+        net = ipaddress.ip_network(v, strict=False)
+    except ValueError:
+        net = None
+    if net is not None:
+        if net.version != 4 or net.prefixlen < 8:
+            return None
+        return str(net.network_address) if net.prefixlen == 32 else str(net)
+    if re.fullmatch(r"[0-9./]+", v):       # looked like an address but wasn't one
+        return None
+    return v if _HOSTNAME_RE.match(v) else None
+
+
+def allow_list_name(macid: str) -> str:
+    return f"ns-allow-{macid}"
+
+
+def mode_comment(macid: str, mode: str) -> str:
+    return f"{MODE_COMMENT} {macid} {mode}"
+
+
+def mode_rule_specs(mac: str, mode: str) -> list[str]:
+    """The filter rules (top to bottom, without comment / placement) for one
+    device in ``mode``. Only NEW forward connections from the MAC are matched,
+    so the cost per packet stays negligible and replies to the house are never
+    touched. Empty for an unknown mode or a malformed MAC."""
+    m, mid = _valid_mac(mac), mac_id(mac)
+    if m is None or mid is None or mode not in DEVICE_MODES:
+        return []
+    base = f"chain=forward connection-state=new src-mac-address={m}"
+    prefix = f"NS-QUAR-{mid}" if mode == "quarantine" else f"NS-MODE-{mid}"
+    where = "" if mode == "quarantine" else f" dst-address-list=!{HOME_LIST}"
+    specs = []
+    if mode == "filtered":
+        specs.append(f"{base} dst-address-list={allow_list_name(mid)} action=accept")
+    specs.append(f"{base}{where} action=log limit={MODE_LOG_LIMIT} "
+                 f"log-prefix={_routeros_quote(prefix)}")
+    specs.append(f"{base}{where} action=drop")
+    return specs
+
+
+def _anchor_spec() -> str:
+    return (f"chain=forward action=passthrough disabled=yes "
+            f"comment={_routeros_quote(MODE_ANCHOR)}")
+
+
+def _free_spec() -> str:
+    return (f"chain=forward connection-state=new src-address-list={FREE_LIST} "
+            f"action=accept comment={_routeros_quote(MODE_FREE)}")
+
+
+def _at_top(spec: str) -> str:
+    """Add a filter rule above every static rule (dynamic ones, like RouterOS's
+    fasttrack counter, cannot be placed against)."""
+    f = "/ip firewall filter"
+    return (f"{{ :local top [{f} find dynamic=no]; "
+            f":if ([:len $top] > 0) do={{ {f} add {spec} place-before=($top->0) }} "
+            f"else={{ {f} add {spec} }} }}")
+
+
+def mode_structure_script() -> str:
+    """Make sure the two fixed rules exist, in this order at the top of forward:
+    ``free`` (accept anything from the timed-online list) above ``anchor`` (a
+    disabled marker every device rule is placed before). When either is missing
+    both are recreated: anchor first, then free above it."""
+    f = "/ip firewall filter"
+    anchor, free = _routeros_quote(MODE_ANCHOR), _routeros_quote(MODE_FREE)
+    return (f":if ([:len [{f} find comment={anchor}]] != 1 || "
+            f"[:len [{f} find comment={free}]] != 1) do={{ "
+            f"{f} remove [find comment={anchor}]; {f} remove [find comment={free}]; "
+            f"{_at_top(_anchor_spec())}; {_at_top(_free_spec())} }}")
+
+
+def mode_apply_script(mac: str, mode: str) -> str:
+    """One RouterOS script: fixed rules, then the device's rules replaced unless
+    exactly the right ones are there already, then the read-back
+    ``MODE <had> <now> <all of this device>``. Empty for invalid input."""
+    specs, mid = mode_rule_specs(mac, mode), mac_id(mac)
+    if not specs or mid is None:
+        return ""
+    f = "/ip firewall filter"
+    want = len(specs)
+    com = _routeros_quote(mode_comment(mid, mode))
+    mine = _routeros_quote(f"^{MODE_COMMENT} {mid} ")
+    adds = "; ".join(f"{f} add {s} comment={com} place-before=($a->0)" for s in specs)
+    return (f"{mode_structure_script()}; "
+            f":local a [{f} find comment={_routeros_quote(MODE_ANCHOR)}]; "
+            f":local had [:len [{f} find comment={com}]]; "
+            f":local tot [:len [{f} find comment~{mine}]]; "
+            f":if ($had != {want} || $tot != {want}) do={{ "
+            f"{f} remove [find comment~{mine}]; {adds} }}; "
+            f':put ("MODE " . $had . " " . [:len [{f} find comment={com}]] . " " . '
+            f"[:len [{f} find comment~{mine}]])")
+
+
+@dataclass(frozen=True)
+class ModeBlock:
+    """One connection a mode rule refused, as the router logged it."""
+    when: datetime
+    macid: str
+    quarantine: bool
+    protocol: str
+    src: str
+    dst: str
+    dst_port: int | None
+
+
+def parse_mode_blocks(log_text: str) -> list[ModeBlock]:
+    """``NS-MODE-`` / ``NS-QUAR-`` log lines → blocks; other lines are skipped."""
+    out: list[ModeBlock] = []
+    for line in (log_text or "").splitlines():
+        m = _MODE_BLOCK_RE.search(line)
+        when = _log_time(line)
+        if not m or when is None:
+            continue
+        kind, mid, proto, src, dst, port = m.groups()
+        out.append(ModeBlock(when, mid, kind == "QUAR", proto.lower(), src, dst,
+                             int(port) if port else None))
+    return out
+
+
+@dataclass
+class ModeSnapshot:
+    """What the router holds of NetSentry's mode rules, read in one go."""
+    rules: dict[str, dict[str, int]] = field(default_factory=dict)  # macid → {mode: n}
+    anchors: int = 0
+    free_rules: int = 0
+    order_ok: bool = True        # free ▸ device rules ▸ anchor, no static rule above
+    home: set[str] = field(default_factory=set)
+    allow: dict[str, set[str]] = field(default_factory=dict)        # macid → entries
+    free: dict[str, str] = field(default_factory=dict)              # macid → IP
+
+    @property
+    def empty(self) -> bool:
+        return not (self.rules or self.anchors or self.free_rules or self.home
+                    or self.allow or self.free)
+
+
+MODE_SNAPSHOT_COMMAND = (
+    ':foreach r in=[/ip firewall filter find chain=forward] do={ '
+    ':put ("R|" . [/ip firewall filter get $r dynamic] . "|" . '
+    '[/ip firewall filter get $r comment]) }; '
+    f':foreach r in=[/ip firewall address-list find comment~"^{MODE_COMMENT}"] do={{ '
+    ':put ("A|" . [/ip firewall address-list get $r dynamic] . "|" . '
+    '[/ip firewall address-list get $r list] . "|" . '
+    '[/ip firewall address-list get $r address] . "|" . '
+    '[/ip firewall address-list get $r comment]) }; '
+    ':put "MODES-END"')
+
+
+def parse_mode_snapshot(out: str) -> ModeSnapshot | None:
+    """Parse :data:`MODE_SNAPSHOT_COMMAND`; None when the end marker is missing."""
+    if "MODES-END" not in (out or ""):
+        return None
+    snap = ModeSnapshot()
+    forward: list[tuple[bool, str]] = []
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("R|"):
+            _, dyn, comment = line.split("|", 2)
+            forward.append((dyn == "true", comment.strip()))
+        elif line.startswith("A|"):
+            parts = line.split("|", 4)
+            if len(parts) == 5:
+                _add_list_entry(snap, parts[1] == "true", parts[2], parts[3], parts[4])
+    for _dyn, comment in forward:
+        words = comment.split()
+        if comment == MODE_ANCHOR:
+            snap.anchors += 1
+        elif comment == MODE_FREE:
+            snap.free_rules += 1
+        elif len(words) == 3 and words[0] == MODE_COMMENT and _MACID_RE.match(words[1]):
+            per = snap.rules.setdefault(words[1], {})
+            per[words[2]] = per.get(words[2], 0) + 1
+    snap.order_ok = mode_order_ok(forward)
+    return snap
+
+
+def _add_list_entry(snap: ModeSnapshot, dynamic: bool, lst: str, address: str,
+                    comment: str) -> None:
+    address, words = address.strip(), comment.split()
+    if lst == HOME_LIST and comment == MODE_HOME and not dynamic:
+        snap.home.add(address)
+    elif lst == FREE_LIST and len(words) == 3 and words[2] == "free" \
+            and _MACID_RE.match(words[1]):
+        snap.free[words[1]] = address
+    elif lst.startswith("ns-allow-") and not dynamic and len(words) == 3 \
+            and words[2] == "allow" and lst == allow_list_name(words[1]):
+        snap.allow.setdefault(words[1], set()).add(address)
+
+
+def mode_order_ok(forward: list[tuple[bool, str]]) -> bool:
+    """True when NetSentry's rules form one block at the top of forward: the
+    ``free`` rule, then the device rules, then the anchor, with no static rule
+    of anyone else above the anchor. Dynamic rules are ignored (they cannot be
+    moved and RouterOS's own sit at the very top)."""
+    ours = [(i, c) for i, (_d, c) in enumerate(forward)
+            if c == MODE_COMMENT or c.startswith(MODE_COMMENT + " ")]
+    if not ours:
+        return True
+    anchor = [i for i, c in ours if c == MODE_ANCHOR]
+    free = [i for i, c in ours if c == MODE_FREE]
+    devices = [i for i, c in ours if c not in (MODE_ANCHOR, MODE_FREE)]
+    if len(anchor) != 1 or len(free) != 1:
+        return False
+    if any(not (free[0] < i < anchor[0]) for i in devices) or free[0] > anchor[0]:
+        return False
+    return not any(not dyn and not (c == MODE_COMMENT or c.startswith(MODE_COMMENT + " "))
+                   for dyn, c in forward[:anchor[0]])
+
+
 @dataclass
 class SystemStats:
     uptime_seconds: int
@@ -547,6 +805,48 @@ class Router(ABC):
     def kept_wifi_passphrases(self) -> dict[str, str] | None:
         """``{MAC: label}`` of the devices keeping their password; None if unreadable."""
         return {}
+
+    # --- per-device internet modes (optional capability) ---
+
+    def device_mode_apply(self, mac: str, mode: str) -> str:
+        """Put one device in ``mode`` (``home`` / ``filtered`` / ``quarantine``)
+        or take it out (``online``). Returns ``"added"`` (rules written),
+        ``"exists"`` (they were already right), ``"removed"`` or ``"failed"``."""
+        return "failed"
+
+    def device_mode_allow(self, mac: str, entries: list[str]) -> bool:
+        """Make the device's allow-list hold exactly ``entries``."""
+        return False
+
+    def device_mode_home(self, addresses: list[str]) -> bool:
+        """Make the ``ns-home`` list hold exactly ``addresses``."""
+        return False
+
+    def device_mode_free(self, mac: str, ip: str, seconds: int) -> bool:
+        """Let ``ip`` (the device's address now) out for ``seconds``; the router
+        drops the entry by itself when the time is up."""
+        return False
+
+    def device_mode_unfree(self, mac: str) -> bool:
+        return False
+
+    def device_mode_drop_connections(self, ip: str) -> bool:
+        """Cut the connections ``ip`` has open now (an open cloud session would
+        otherwise outlive a new mode, which only matches new connections)."""
+        return False
+
+    def device_mode_clear(self, rules_only: bool = False) -> bool:
+        """Remove every rule (and, unless ``rules_only``, every list entry) that
+        NetSentry wrote for device modes — nothing else."""
+        return False
+
+    def device_mode_snapshot(self) -> ModeSnapshot | None:
+        """NetSentry's mode rules and list entries on the router; None if unreadable."""
+        return None
+
+    def device_mode_blocks(self) -> list[ModeBlock] | None:
+        """Connections the mode rules refused, still in the router's log."""
+        return None
 
     def table_counts(self) -> dict[str, int] | None:
         """How many entries the router itself has: ``{"wifi", "dhcp", "arp"}``.
@@ -1278,6 +1578,149 @@ class MikroTikRouter(Router):
                 if m:
                     kept[m] = parts[3].strip() if len(parts) == 4 else ""
         return kept
+
+    # ─── per-device internet modes ────────────────────────────────
+    # Rules in forward, matching only NEW connections from one MAC, kept as one
+    # block at the top: the "free" accept rule, the device rules, then a
+    # disabled anchor every device rule is placed before (see the pure helpers
+    # above). Every write is read back; nothing without the comment prefix
+    # "netsentry-mode" is ever touched.
+
+    def device_mode_apply(self, mac: str, mode: str) -> str:
+        mid = mac_id(mac)
+        if mid is None or mode not in (*DEVICE_MODES, "online"):
+            log.error("Refusing device mode %r for %r", mode, mac)
+            return "failed"
+        if mode == "online":
+            return "removed" if self._device_mode_remove(mid) else "failed"
+        with self._write_lock:
+            rc, out = self._ssh(mode_apply_script(mac, mode), timeout=20)
+        answer = out.strip().splitlines()[-1].split() if out.strip() else []
+        want = str(MODE_RULES[mode])
+        if rc != 0 or len(answer) != 4 or answer[0] != "MODE" \
+                or answer[2] != want or answer[3] != want:
+            log.error("Device mode %s for %s did not verify (%s)", mode, mac, " ".join(answer))
+            return "failed"
+        return "exists" if answer[1] == want else "added"
+
+    def _device_mode_remove(self, mid: str) -> bool:
+        f, al = "/ip firewall filter", "/ip firewall address-list"
+        mine = _routeros_quote(f"^{MODE_COMMENT} {mid} ")
+        allow = _routeros_quote(allow_list_name(mid))
+        free = _routeros_quote(mode_comment(mid, "free"))
+        with self._write_lock:
+            rc, out = self._ssh(
+                f"{f} remove [find comment~{mine}]; "
+                f"{al} remove [find list={allow} comment~{mine} dynamic=no]; "
+                f"{al} remove [find list={FREE_LIST} comment={free}]; "
+                f':put ("MODE-OFF " . [:len [{f} find comment~{mine}]] . " " . '
+                f"[:len [{al} find comment~{mine} dynamic=no]])", timeout=20)
+        return rc == 0 and out.strip().endswith("MODE-OFF 0 0")
+
+    def _address_list_sync(self, lst: str, comment: str, wanted: list[str]) -> bool:
+        al = "/ip firewall address-list"
+        sel = f"list={_routeros_quote(lst)} comment={_routeros_quote(comment)} dynamic=no"
+        rc, out = self._ssh(f":foreach r in=[{al} find {sel}] do={{ "
+                            f':put ("ADDR " . [{al} get $r address]) }}; :put "ADDR-END"')
+        if rc != 0 or "ADDR-END" not in out:
+            return False
+        have = {line.strip()[5:].strip() for line in out.splitlines()
+                if line.strip().startswith("ADDR ")}
+        want = set(wanted)
+        parts = [f"{al} remove [find {sel} address={_routeros_quote(a)}]"
+                 for a in sorted(have - want)]
+        parts += [f"{al} add list={_routeros_quote(lst)} address={_routeros_quote(a)} "
+                  f"comment={_routeros_quote(comment)}" for a in sorted(want - have)]
+        parts.append(f':put ("ADDR " . [:len [{al} find {sel}]])')
+        rc, out = self._ssh("; ".join(parts), timeout=20)
+        return rc == 0 and out.strip().endswith(f"ADDR {len(want)}")
+
+    def device_mode_allow(self, mac: str, entries: list[str]) -> bool:
+        mid = mac_id(mac)
+        clean = [allow_entry(e) for e in entries]
+        if mid is None or None in clean or len(set(clean)) > MAX_ALLOW_ENTRIES:
+            log.error("Refusing allow-list for %r", mac)
+            return False
+        with self._write_lock:
+            return self._address_list_sync(allow_list_name(mid), mode_comment(mid, "allow"),
+                                           sorted(set(clean)))  # type: ignore[arg-type]
+
+    def device_mode_home(self, addresses: list[str]) -> bool:
+        clean = [allow_entry(a) for a in addresses]
+        if None in clean or len(set(clean)) > MAX_HOME_ADDRESSES:
+            log.error("Refusing home addresses %r", addresses)
+            return False
+        with self._write_lock:
+            return self._address_list_sync(HOME_LIST, MODE_HOME,
+                                           sorted(set(clean)))  # type: ignore[arg-type]
+
+    def device_mode_free(self, mac: str, ip: str, seconds: int) -> bool:
+        mid = mac_id(mac)
+        try:
+            addr = ipaddress.IPv4Address(ip)
+        except ValueError:
+            return False
+        if mid is None or not MIN_FREE_SECONDS <= int(seconds) <= MAX_FREE_SECONDS:
+            return False
+        al = "/ip firewall address-list"
+        com = _routeros_quote(mode_comment(mid, "free"))
+        with self._write_lock:
+            rc, out = self._ssh(
+                f"{mode_structure_script()}; "
+                f"{al} remove [find list={FREE_LIST} comment={com}]; "
+                f"{al} add list={FREE_LIST} address={addr} timeout={int(seconds)}s comment={com}; "
+                f':put ("FREE " . [:len [{al} find list={FREE_LIST} comment={com}]])',
+                timeout=20)
+        return rc == 0 and out.strip().endswith("FREE 1")
+
+    def device_mode_unfree(self, mac: str) -> bool:
+        mid = mac_id(mac)
+        if mid is None:
+            return False
+        al = "/ip firewall address-list"
+        com = _routeros_quote(mode_comment(mid, "free"))
+        with self._write_lock:
+            rc, out = self._ssh(
+                f"{al} remove [find list={FREE_LIST} comment={com}]; "
+                f':put ("FREE " . [:len [{al} find list={FREE_LIST} comment={com}]])')
+        return rc == 0 and out.strip().endswith("FREE 0")
+
+    def device_mode_drop_connections(self, ip: str) -> bool:
+        try:
+            addr = str(ipaddress.IPv4Address(ip))
+        except ValueError:
+            return False
+        # src-address carries the port ("ip:port") for TCP/UDP, not for ICMP.
+        rx = _routeros_quote("^" + addr.replace(".", "[.]") + "(:|$)")
+        with self._write_lock:
+            rc, out = self._ssh(
+                f":do {{ /ip firewall connection remove [find src-address~{rx}] }} "
+                f'on-error={{}}; :put "DROPPED"', timeout=20)
+        return rc == 0 and "DROPPED" in out
+
+    def device_mode_clear(self, rules_only: bool = False) -> bool:
+        f, al = "/ip firewall filter", "/ip firewall address-list"
+        ours = _routeros_quote(f"^{MODE_COMMENT}")
+        lists = "" if rules_only else (
+            f"{al} remove [find comment~{ours} dynamic=no]; "
+            f"{al} remove [find list={FREE_LIST} comment~{ours}]; ")
+        with self._write_lock:
+            rc, out = self._ssh(
+                f"{f} remove [find comment~{ours}]; {lists}"
+                f':put ("CLEAR " . [:len [{f} find comment~{ours}]])', timeout=20)
+        return rc == 0 and out.strip().endswith("CLEAR 0")
+
+    def device_mode_snapshot(self) -> ModeSnapshot | None:
+        rc, out = self._ssh(MODE_SNAPSHOT_COMMAND, timeout=20)
+        if rc != 0:
+            log.warning("Device mode rules unreadable (ssh exit %s)", rc)
+            return None
+        return parse_mode_snapshot(out)
+
+    def device_mode_blocks(self) -> list[ModeBlock] | None:
+        rc, out = self._ssh(
+            '/log print without-paging where message~"NS-(MODE|QUAR)-"', timeout=20)
+        return parse_mode_blocks(out) if rc == 0 else None
 
     def export_config(self, remote_filename: str) -> bool:
         with self._write_lock:

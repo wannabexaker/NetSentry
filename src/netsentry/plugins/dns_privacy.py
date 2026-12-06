@@ -543,6 +543,31 @@ class DnsPrivacyPlugin(Plugin):
                           "are in the log.", [self._status_row()])
         self._show(chat_id, message_id, text, rows)
 
+    def recent_destinations(self, mac: str, ip: str = "",
+                            hours: int = 24) -> list[tuple[str, int]]:
+        """``(resolver, port)`` a device (by MAC, else IP) was caught asking
+        around Pi-hole in the last ``hours`` — for other plugins."""
+        mac = (mac or "").upper()
+        cutoff = self._now() - hours * 3600
+        port = {bp.PLAIN: 53, bp.DOT: 853, bp.DOH: 443}
+        with self._lock:
+            store = self._load_bypass().get("days")
+        found: dict[str, tuple[float, int]] = {}
+        for devices in (store.values() if isinstance(store, dict) else []):
+            for dev in (devices.values() if isinstance(devices, dict) else []):
+                if not isinstance(dev, dict) or not (
+                        (mac and str(dev.get("mac") or "").upper() == mac)
+                        or (ip and dev.get("ip") == ip)):
+                    continue
+                for cat, dsts in (dev.get("c") or {}).items():
+                    if cat not in port or not isinstance(dsts, dict):
+                        continue
+                    for dst, slot in dsts.items():
+                        last = _num((slot or {}).get("last"))
+                        if last >= cutoff and last > found.get(dst, (0.0, 0))[0]:
+                            found[dst] = (last, port[cat])
+        return [(dst, p) for dst, (_, p) in sorted(found.items(), key=lambda kv: -kv[1][0])]
+
     def _load_bypass(self) -> dict:
         data = read_json(self._bypass_file, {})
         return data if isinstance(data, dict) else {}
