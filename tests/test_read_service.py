@@ -35,6 +35,7 @@ from read_service_kit import (
 
 CODE, SALT, PAIRING = "ACDE3467", bytes(range(16)), "00112233445566778899aabbccddeeff"
 OTHER_TOKEN = "Z" * 43
+TELLER = "R" * 43                               # the reporter's, on the laptop
 CARDS = sample("cards.json")
 GENERATED = datetime.fromisoformat(CARDS["Generated"]).timestamp()
 
@@ -54,13 +55,23 @@ def _apps(folder: Path, *apps: dict) -> None:
                                "Apps": list(apps)})
 
 
+def _reporter(**changes) -> dict:
+    return {"Id": "0e1e2e3e", "StableID": IDS[LAPTOP], "TokenHash": sha(TELLER), "Paused": False,
+            **changes}
+
+
+def _reporters(folder: Path, *reporters: dict) -> None:
+    _put(folder, "reporters.json", {"Schema": "netsentry.reporters/1", "Revision": "cd" * 16,
+                                    "Reporters": list(reporters)})
+
+
 def _pairing(folder: Path, expires: float | None, *, done: list | None = None,
-             pairing_id: str = PAIRING) -> None:
+             pairing_id: str = PAIRING, **more: str) -> None:
     _put(folder, "pairing.json", {
         "Schema": "netsentry.pairing/1", "Done": done or [],
         "Open": None if expires is None else {
             "Id": pairing_id, "Salt": SALT.hex(), "CodeHash": app_link.code_hash(CODE, SALT),
-            "Expires": expires}})
+            "Expires": expires, **more}})
 
 
 @pytest.fixture()
@@ -315,7 +326,8 @@ def test_pairing_from_the_code_to_allowed(run: Running) -> None:
     assert pending["Number"] == app_link.pairing_number(PAIRING, sha(TOKEN), IDS[PC])
     request = json.loads((run.folder / "inbox" / "request.json").read_text(encoding="utf-8"))
     assert request == {
-        "Schema": "netsentry.pair-request/1", "Pairing": PAIRING, "App": "Mission Control",
+        "Schema": "netsentry.pair-request/1", "Pairing": PAIRING, "Role": "viewer",
+        "App": "Mission Control",
         "TokenHash": sha(TOKEN), "StableID": IDS[PC], "Machine": "pc", "At": round(run.clock.now)}
     # Nothing is granted yet, and only the machine that asked may follow it.
     assert _error(run.ask("GET", "/v1/cards", token=TOKEN)) == (401, "unknown-token")
@@ -443,8 +455,278 @@ def test_both_programs_calculate_the_same() -> None:
     assert len({app_link.pairing_number(*p) for p in (("ab", "c", "d"), ("a", "bc", "d"),
                                                       ("a", "b", "cd"), ("", "abcd", ""))}) == 4
     for name in ("CARDS_SCHEMA", "APPS_SCHEMA", "PAIRING_SCHEMA", "USAGE_SCHEMA",
-                 "REQUEST_SCHEMA", "MAX_WRONG_CODES", "APP_NAME_MAX", "MAX_FILE_BYTES"):
+                 "REQUEST_SCHEMA", "REPORTERS_SCHEMA", "REPORT_SCHEMA", "VIEWER", "REPORTER", "MAX_WRONG_CODES", "APP_NAME_MAX", "MAX_FILE_BYTES"):
         assert getattr(service, name) == getattr(app_link, name)
+
+
+# ─── a report about AnyDesk ──────────────────────────────────────────
+
+REPORT = sample("anydesk-report.json")
+TAKEN = (200, sample("report-taken.json"))
+
+
+def _send(run: Running, body: object = REPORT, *, token: str = TELLER, ip: str = LAPTOP, **kw):
+    return run.ask("POST", "/v1/report/anydesk", token=token, ip=ip, body=body, **kw)
+
+
+def _stored(run: Running) -> dict[str, dict]:
+    return {p.name: json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted((run.folder / "inbox").glob("*anydesk*"))}
+
+
+def test_a_report_is_stored_for_netsentry_and_the_answer_is_empty(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    run.clock.now += 0.25
+    assert _send(run)[:2] == TAKEN == (200, {"Schema": "netsentry.taken/1"})
+    assert _stored(run) == {"anydesk-0e1e2e3e.json": {
+        "Schema": "netsentry.anydesk-report/1", "Received": run.clock.now, "Report": REPORT}}
+    received, report = app_link.parse_report(_stored(run)["anydesk-0e1e2e3e.json"], run.clock.now)
+    assert (received, report) == (run.clock.now, REPORT)
+    run.clock.now += 300
+    closed = {**REPORT, "running": False, "active": None, "settings": None, "recent": []}
+    assert _send(run, closed)[:2] == TAKEN                      # the same answer, whatever is sent
+    (only,) = _stored(run).values()
+    assert only["Report"] == closed and only["Received"] == run.clock.now
+    app = run.usage()["Apps"]["0e1e2e3e"]
+    assert sum(app["Hours"].values()) == 2
+
+
+def test_each_role_gets_nothing_on_the_others_routes(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    for path in ("/v1/cards", "/v1/capabilities", "/v1/pair"):
+        assert _error(run.ask("GET", path, ip=LAPTOP, token=TELLER)) == (401, "unknown-token")
+    assert _error(_send(run, token=TOKEN, ip=PC)) == (401, "unknown-token")
+    assert _error(run.ask("GET", "/v1/report/pair", token=TOKEN)) == (401, "unknown-token")
+    assert _stored(run) == {}
+    assert run.ask("GET", "/v1/report/pair", ip=LAPTOP, token=TELLER)[:2] == (
+        200, sample("pair-allowed.json"))
+    for method, path in (("GET", "/v1/report/anydesk"), ("PUT", "/v1/report/anydesk"),
+                         ("DELETE", "/v1/report/pair")):
+        assert _error(run.ask(method, path, ip=LAPTOP, token=TELLER)) == (405, "wrong-method")
+    for path in ("/v1/report", "/v1/report/anydesk/", "/v1/report/other", "/v1/report/anydesk?x=1"):
+        assert _error(run.ask("POST", path, ip=LAPTOP, token=TELLER, body=REPORT)) == (404, "not-found")
+
+
+def test_neither_list_is_searched_for_the_other_role(run: Running, monkeypatch) -> None:
+    _reporters(run.folder, _reporter())
+
+    def never(self) -> list:
+        raise AssertionError("the other role's list was read")
+
+    with monkeypatch.context() as m:
+        m.setattr(service.Export, "apps", never)
+        assert _send(run)[:2] == TAKEN
+        assert run.ask("GET", "/v1/report/pair", ip=LAPTOP, token=TELLER)[0] == 200
+    with monkeypatch.context() as m:
+        m.setattr(service.Export, "reporters", never)
+        assert run.ask("GET", "/v1/cards", token=TOKEN)[0] == 200
+        assert run.ask("GET", "/v1/pair", token=TOKEN)[0] == 200
+
+
+def test_the_machine_and_the_token_are_checked_as_for_apps(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    assert _error(_send(run, ip=PC)) == (403, "wrong-machine")
+    assert _error(_send(run, ip=FRIEND)) == (403, "unknown-machine")
+    assert _error(_send(run, token="short")) == (401, "no-token")
+    assert _error(_send(run, token=OTHER_TOKEN)) == (401, "unknown-token")
+    run.mono.now += 31
+    run.tailscaled.down = True
+    assert _error(_send(run)) == (503, "no-identity")
+    run.tailscaled.down = False
+    _reporters(run.folder, _reporter(Paused=True))
+    assert _error(_send(run)) == (403, "paused")
+    assert _stored(run) == {}
+    app = run.usage()["Apps"]["0e1e2e3e"]
+    assert app["Refused"] == {"wrong-machine": 1, "paused": 1}
+    assert app["WrongMachine"]["Machine"] == "pc" and app["LastUsed"] is None
+
+
+def test_an_export_from_before_there_were_reporters(run: Running) -> None:
+    assert not (run.folder / "export" / "reporters.json").exists()
+    assert _error(_send(run)) == (401, "unknown-token")
+    assert run.ask("GET", "/v1/cards", token=TOKEN)[0] == 200
+    assert run.usage()["Apps"]["0a1b2c3d"]["LastUsed"]
+    _pairing(run.folder, run.clock.now + 600)                   # and a pairing without a role
+    body = {"Code": CODE, "App": "AnyDesk reporter", "TokenHash": sha(TELLER)}
+    assert _error(run.ask("POST", "/v1/report/pair", ip=LAPTOP, body=body)) == (409, "wrong-role")
+    assert run.pair(CODE, OTHER_TOKEN)[0] == 202
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"{", b"[]", b"{}", b"\xff", b'{"Schema":"netsentry.apps/1"}', b" " * (64 * 1024) + b"{}",
+    {"Id": "../../x"}, {"StableID": 5}, {"TokenHash": "ab"}, {"Paused": None}], ids=count())
+def test_a_damaged_list_of_reporters_stops_only_the_reports(run: Running, content: object) -> None:
+    _reporters(run.folder, _reporter())
+    assert _send(run)[0] == 200
+    if isinstance(content, dict):
+        _reporters(run.folder, _reporter(), {**_reporter(Id="11111111", TokenHash=sha("x")), **content})
+    else:
+        (run.folder / "export" / "reporters.json").write_bytes(content)  # type: ignore[arg-type]
+    assert _error(_send(run)) == (503, "not-ready")
+    assert run.ask("GET", "/v1/cards", token=TOKEN)[0] == 200
+    run.usage()
+    assert list(_stored(run)) == ["anydesk-0e1e2e3e.json"]      # not known who is gone: kept
+
+
+def test_a_damaged_list_of_apps_does_not_stop_the_reports(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    (run.folder / "export" / "apps.json").write_bytes(b"{")
+    assert _send(run)[:2] == TAKEN
+
+
+def test_twelve_reports_a_minute_for_each_reporter(run: Running) -> None:
+    _reporters(run.folder, _reporter(), _reporter(Id="0f1f2f3f", StableID=IDS[PC],
+                                                  TokenHash=sha(OTHER_TOKEN)))
+    assert _error(_send(run, ip=PC)) == (403, "wrong-machine")  # someone else's tries do not count
+    for _ in range(12):
+        assert _send(run)[0] == 200
+    answer = _send(run)
+    assert _error(answer) == (429, "rate-limited") and answer[2]["Retry-After"] == "60"
+    assert _send(run, token=OTHER_TOKEN, ip=PC)[0] == 200
+    run.mono.now += 60
+    assert _send(run)[0] == 200
+
+
+def test_only_a_report_may_have_16_kb(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    raw = json.dumps(REPORT).encode()
+    kind = {"Content-Type": "application/json"}
+    assert _send(run, raw + b" " * (16 * 1024 - len(raw)), headers=kind)[0] == 200
+    assert _error(_send(run, raw + b" " * (16 * 1024 + 1 - len(raw)), headers=kind)) == (413, "too-large")
+    # Nobody else gets that far, and pairing keeps its 2 KB.
+    assert _error(_send(run, b" " * 9000, token=TOKEN, headers=kind)) == (401, "unknown-token")
+    assert _error(run.ask("POST", "/v1/report/pair", ip=LAPTOP, body=b" " * 2049,
+                          headers=kind)) == (413, "too-large")
+    assert _error(_send(run, raw, headers={"Content-Type": "text/plain"})) == (415, "not-json")
+
+
+SESSION, PAST = REPORT["active"][0], REPORT["recent"][0]
+HOSTILE: list[object] = [
+    b"", b"{", b"[]", b"null", b"\xff", b"[" * 6000, b'{"schema": NaN}', {},
+    {**REPORT, "extra": 1}, {k: v for k, v in REPORT.items() if k != "trace"},
+    json.dumps(REPORT).replace('"trace"', '"install": "none", "trace"', 1).encode(),    # twice
+    *({**REPORT, **change} for change in (
+        {"schema": "netsentry.anydesk/2"}, {"schema": ["netsentry.anydesk/1"]}, {"time": None},
+        {"time": "2026-12-07T12:00:00"}, {"time": "2026-13-41T12:00:00Z"}, {"time": 5},
+        {"time": "2026-12-07T12:00:00Z\n"}, {"install": "other"}, {"install": None},
+        {"version": "9.8; x"}, {"version": 9.8}, {"signer_ok": 1}, {"running": "yes"},
+        {"online": []}, {"off_until": "soon"}, {"processes": -1}, {"processes": True},
+        {"processes": 1.5}, {"processes": 10 ** 30}, {"trace": "new"}, {"trace": None},
+        {"unexplained": "x"}, {"active": {}}, {"active": SESSION}, {"active": "nobody"},
+        {"active": [SESSION] * 11}, {"active": [None]}, {"active": [PAST]}, {"recent": None},
+        {"recent": [PAST] * 21}, {"recent": [SESSION]}, {"settings": []}, {"settings": {}})),
+    *({**REPORT, "active": [{**SESSION, **change}]} for change in (
+        {"dir": "up"}, {"peer": "12"}, {"peer": 100200300}, {"peer": "1" * 13},
+        {"peer": "\uff11" * 9}, {"alias": None}, {"alias": "x" * 41}, {"alias": ["x"]},
+        {"auth": "magic"}, {"since": "0000-01-01T00:00:00Z"}, {"more": 1})),
+    *({**REPORT, "settings": {**REPORT["settings"], **change}} for change in (
+        {"acl": "on"}, {"acl_count": None}, {"acl_count": 10 ** 7}, {"interactive": "x"},
+        {"direct": True}, {"password_profiles": "a"}, {"password_profiles": ["a b"]},
+        {"password_profiles": ["a"] * 11}, {"fingerprint": "zz" * 32}, {"pwd": "x"}))]
+
+
+@pytest.mark.parametrize("body", HOSTILE, ids=count())
+def test_a_report_with_anything_unexpected_is_refused_whole(run: Running, body: object) -> None:
+    _reporters(run.folder, _reporter())
+    assert _error(_send(run, body, headers={"Content-Type": "application/json"})) == (
+        400, "bad-request")
+    assert _stored(run) == {}
+
+
+def test_a_visitors_name_is_cleaned_and_cannot_stop_the_report(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    body = {**REPORT, "active": [{**SESSION, "alias": "<b>\u202e\ud800a\n\u200b& \u0391.b@c-d_1</b>"}]}
+    assert _send(run, body)[0] == 200
+    (only,) = _stored(run).values()
+    assert only["Report"]["active"][0]["alias"] == "b a \u0391.b@c-d_1 b"
+
+
+def test_everything_unknown_is_a_good_report(run: Running) -> None:
+    _reporters(run.folder, _reporter())
+    body = {**REPORT, "version": None, "signer_ok": None, "running": None, "online": None,
+            "processes": None, "unexplained": "other", "active": None, "recent": [],
+            "settings": None, "trace": "unreadable"}
+    assert _send(run, body)[0] == 200
+
+
+def test_reports_of_removed_reporters_do_not_pile_up(run: Running) -> None:
+    _reporters(run.folder, _reporter(), _reporter(Id="0f1f2f3f", StableID=IDS[PC],
+                                                  TokenHash=sha(OTHER_TOKEN)))
+    _send(run)
+    _send(run, token=OTHER_TOKEN, ip=PC)
+    inbox = run.folder / "inbox"
+    for name in (".anydesk-0f1f2f3f.json.tmp", "anydesk-notours.txt", "request.json"):
+        (inbox / name).write_bytes(b"{}")
+    _reporters(run.folder, _reporter())
+    assert "0f1f2f3f" not in run.usage()["Apps"]
+    assert sorted(p.name for p in inbox.iterdir()) == [
+        "anydesk-0e1e2e3e.json", "anydesk-notours.txt", "request.json", "usage.json"]
+
+
+def test_removed_while_the_report_is_on_its_way(run: Running, monkeypatch) -> None:
+    _reporters(run.folder, _reporter())
+    real = service.parse_report
+
+    def slow(raw: bytes) -> dict:
+        _reporters(run.folder)                                  # the owner taps Remove now
+        return real(raw)
+
+    monkeypatch.setattr(service, "parse_report", slow)
+    assert _error(_send(run)) == (401, "unknown-token") and _stored(run) == {}
+
+
+def test_a_full_disk_is_not_taken(run: Running, monkeypatch) -> None:
+    _reporters(run.folder, _reporter())
+
+    def full(*_a) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(service, "write_json_file", full)
+        assert _error(_send(run)) == (503, "not-ready")
+
+
+def test_pairing_a_reporter_and_the_wrong_role_both_ways(run: Running) -> None:
+    body = {"Code": CODE, "App": "AnyDesk reporter", "TokenHash": sha(TELLER)}
+    request = run.folder / "inbox" / "request.json"
+    _pairing(run.folder, run.clock.now + 600, Role="reporter")
+    assert _error(run.pair(CODE, OTHER_TOKEN)) == (409, "wrong-role")           # a viewer
+    wrong = {**body, "Code": "AAAA-AAAA"}
+    assert _error(run.ask("POST", "/v1/report/pair", ip=LAPTOP, body=wrong)) == (403, "wrong-code")
+    assert not request.exists()
+    status, pending, _ = run.ask("POST", "/v1/report/pair", ip=LAPTOP, body=body)
+    assert status == 202 and pending["Number"] == app_link.pairing_number(
+        PAIRING, sha(TELLER), IDS[LAPTOP])
+    assert json.loads(request.read_text(encoding="utf-8"))["Role"] == "reporter"
+    assert run.ask("GET", "/v1/report/pair", ip=LAPTOP, token=TELLER)[1] == pending
+    assert _error(run.ask("GET", "/v1/pair", ip=LAPTOP, token=TELLER)) == (401, "unknown-token")
+    assert _error(_send(run)) == (401, "unknown-token")                         # not allowed yet
+    _pairing(run.folder, run.clock.now + 600, pairing_id="ff" * 16, Role="viewer")
+    assert _error(run.ask("POST", "/v1/report/pair", ip=LAPTOP, body=body)) == (409, "wrong-role")
+    assert run.pair(CODE, OTHER_TOKEN)[0] == 202                                # the code stayed good
+    _pairing(run.folder, run.clock.now + 600, pairing_id="ee" * 16, Role="admin")
+    assert _error(run.pair(CODE, OTHER_TOKEN)) == (503, "not-ready")
+
+
+def test_nothing_from_a_report_is_logged(run: Running, caplog, capfd, monkeypatch) -> None:
+    caplog.set_level(logging.DEBUG)
+    _reporters(run.folder, _reporter())
+    _send(run)
+    _send(run, {**REPORT, "peer": SESSION["peer"]})
+    _send(run, f'{{"peer": "{SESSION["peer"]}'.encode(), headers={"Content-Type": "application/json"})
+
+    def broken(_raw: bytes) -> dict:
+        raise KeyError(SESSION["peer"])
+
+    monkeypatch.setattr(service, "parse_report", broken)
+    assert _error(_send(run)) == (500, "error")
+    run.usage()
+    said = caplog.text + "".join(capfd.readouterr())
+    assert "KeyError" in said
+    for private in (SESSION["peer"], SESSION["alias"], TELLER, sha(TELLER),
+                    REPORT["settings"]["fingerprint"], "0e1e2e3e"):
+        assert private not in said
+    assert SESSION["peer"] not in (run.folder / "inbox" / "usage.json").read_text(encoding="utf-8")
 
 
 # ─── use ─────────────────────────────────────────────────────────────
@@ -646,7 +928,8 @@ def test_the_installer_opens_no_port() -> None:
 
 
 @pytest.mark.parametrize("name", ["capabilities.json", "pair-request.json", "pair-pending.json",
-                                  "pair-allowed.json", "error-wrong-machine.json"])
+                                  "pair-allowed.json", "error-wrong-machine.json",
+                                  "anydesk-report.json", "report-taken.json"])
 def test_the_guide_shows_the_samples(name: str) -> None:
     guide = (ROOT / "docs" / "CONNECTED_APPS.md").read_text(encoding="utf-8")
     shown = [json.loads(block) for block in re.findall(r"```json\n(.*?)```", guide, re.S)]

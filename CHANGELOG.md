@@ -2,6 +2,34 @@
 
 All notable changes to NetSentry.
 
+## [0.49.0] — 2026-12-07
+
+### Added
+
+- **AnyDesk on your other PCs**: a laptop can tell NetSentry whether AnyDesk is open
+  and who is connected, also a portable AnyDesk. `/anydesk` then lists every PC, and
+  each message names its PC. Connect it with `/integrations` → ➕ Add → AnyDesk on
+  another PC, and `tools/anydesk-reporter/install.ps1` there. The program needs no
+  administrator rights, sees nothing in NetSentry and takes no commands.
+- **No news is not "nobody"**: after 12 minutes without a report the screen says since
+  when. You are told once when the PC is online in Tailscale but silent for 15
+  minutes, and once when it reports again. Sessions from a time without news are
+  reported as "happened earlier".
+- **The read service takes reports**: one new request for writing,
+  `POST /v1/report/anydesk`, from reporters only. They have their own list; an app
+  cannot report and a reporter cannot read. Contract: `docs/CONNECTED_APPS.md`.
+
+### Changed
+
+- The sentence "connected apps can only look" is still true for apps. The read service
+  itself now also stores the last report of each reporter; what that means if it is
+  compromised is in `docs/CONNECTED_APPS.md`.
+- `pc-agent.ps1` recognises the processes of a portable AnyDesk. The gaming PC does not
+  need the new copy.
+
+Update the read service too (`sudo sh deploy/install-read-service.sh`). Until then apps
+work as before and no reporter can connect.
+
 ## [0.48.0] — 2026-12-07
 
 ### Added

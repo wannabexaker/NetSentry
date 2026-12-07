@@ -57,6 +57,7 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 - Read-only JSON answers (`status`, `findings`, `alerts`, `health`) for another program, over SSH with a key pinned to one script
 - Integrations: every connected program and machine with its state in one screen, and new ones added from there; a check that Home Assistant runs
 - Connected apps: programs on your other Tailscale machines show the cards you ticked, through a separate sandboxed service; connected with a code and one tap, removed with another
+- AnyDesk: who is connected to the gaming PC or to another PC that reports, with an urgent message for an unknown device
 
 ### Extras
 
@@ -86,8 +87,9 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 | `plugins.threat_detector` | DNS, ARP, exposure and config-drift detectors, threat feeds, findings store and reports |
 | `plugins.wifi_monitor` | Monitor-mode capture; findings handed to `threat_detector` |
 | `plugins.lan_dashboard` | Flask HTTP dashboard |
+| `plugins.anydesk` | Sessions and alerts for the gaming PC and for PCs that send reports |
 | `plugins.locator` | Position estimate and floor-map rendering; sensor firmware in `firmware/locator-sensor/` |
-| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `integrations`, `connected_apps`, `home_assistant`, `workstation`, `ai_control`, `anydesk`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
+| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `integrations`, `connected_apps`, `home_assistant`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -215,7 +217,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/maintenance` | `maintenance` | Upgrade and clean up the Pi; needs the root helper ([install](docs/INSTALL.md)) |
 | `/pc` | `workstation` | Gaming PC status, wake, sleep, shut down, restart ([guide](docs/WORKSTATION.md)) |
 | `/aicontrol` | `ai_control` | AI Mission Control on the PC: services, models, game mode, page sharing ([guide](docs/WORKSTATION.md#ai-mission-control-aicontrol)) |
-| `/anydesk` | `anydesk` | AnyDesk on the PC: is someone connected, alerts, off for a while ([guide](docs/WORKSTATION.md#anydesk-anydesk)) |
+| `/anydesk` | `anydesk` | AnyDesk on your PCs: is someone connected, alerts, off for a while (gaming PC) ([guide](docs/WORKSTATION.md#anydesk-anydesk)) |
 | `/hidway` | `hidway_ops` | HIDway: connected PCs, unknown keys, approve HIDway updates ([guide](docs/HIDWAY_OPS.md)) |
 | `/backup` | `config_backup` | Router config backup now |
 | `/snapshot` | `self_backup` | NetSentry backup now; optional copy without the vault key to Telegram |
@@ -254,9 +256,10 @@ NetSentry/
 ├── docs/                            — install, operations, plugins, security, threat model
 ├── firmware/locator-sensor/         — ESP32 sensor firmware for /where (PlatformIO)
 ├── tools/
+│   ├── anydesk-reporter/            — program on another PC that reports who uses AnyDesk there
 │   ├── pc-agent/                    — script the PC runs for /pc, /aicontrol, /anydesk (fixed action list)
 │   ├── read-agent/                  — script a read-only key runs (read_access)
-│   └── read-service/                — process that answers connected apps (connected_apps)
+│   └── read-service/                — process that answers connected apps and takes reports (connected_apps)
 ├── assets/                          — logo and diagrams
 ├── tests/                           — offline pytest suite
 └── src/netsentry/
@@ -277,7 +280,7 @@ NetSentry/
 
 ## Security
 
-Telegram commands are accepted only from whitelisted chat ids; an empty whitelist denies everything. The router account is least-privilege and source-locked to the Pi, credentials live in the vault, and device names and MACs are validated before they reach a router command. The dashboard token is not a substitute for a firewall: expose its port only on the Tailscale interface. Connected apps can only read, and reach a separate process that listens on the Tailscale address alone. Reporting: [SECURITY.md](SECURITY.md). Operator controls: [docs/SECURITY.md](docs/SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+Telegram commands are accepted only from whitelisted chat ids; an empty whitelist denies everything. The router account is least-privilege and source-locked to the Pi, credentials live in the vault, and device names and MACs are validated before they reach a router command. The dashboard token is not a substitute for a firewall: expose its port only on the Tailscale interface. Connected apps can only read, AnyDesk reporters can only report, and both reach a separate process that listens on the Tailscale address alone. Reporting: [SECURITY.md](SECURITY.md). Operator controls: [docs/SECURITY.md](docs/SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ## Future Improvements
 

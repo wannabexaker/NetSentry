@@ -136,6 +136,11 @@ privacy map. The id of a device that connects can belong to someone else, so:
 - They are shown in your chat and nowhere else: not in the log, the dashboard,
   `/health`, read access, connected apps or what the AI gets. Telegram keeps your
   chat, as with every message.
+- A PC that [reports](WORKSTATION.md#anydesk-on-another-pc) sends its last 20 sessions
+  with ids and names over Tailscale. The read service keeps only the last report of each
+  PC, in `/var/lib/netsentry-read/inbox`, readable by itself and NetSentry, and removes
+  it with the PC. The PC's sessions stay in `anydesk/state.json` until they are 90 days
+  old, also after you removed it.
 - Network addresses of visitors are not collected.
 - NetSentry's own backup (`/snapshot`) contains its state files, this one too. A
   backup can therefore hold ids for longer than 90 days.

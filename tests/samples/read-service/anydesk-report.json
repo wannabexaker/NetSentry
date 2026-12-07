@@ -1,0 +1,27 @@
+{
+  "schema": "netsentry.anydesk/1",
+  "time": "2026-12-07T12:00:00Z",
+  "install": "portable",
+  "version": "9.8.2",
+  "signer_ok": true,
+  "running": true,
+  "online": true,
+  "off_until": null,
+  "processes": 4,
+  "trace": "ok",
+  "unexplained": null,
+  "active": [
+    {"dir": "in", "peer": "100200300", "alias": "Phone", "since": "2026-12-07T11:48:02Z", "auth": "token"}
+  ],
+  "recent": [
+    {"dir": "out", "peer": "400500600", "alias": "", "start": "2026-12-06T09:00:00Z", "end": "2026-12-06T09:15:00Z", "auth": null}
+  ],
+  "settings": {
+    "acl": null,
+    "acl_count": 0,
+    "interactive": "default",
+    "direct": "default",
+    "password_profiles": ["_unattended_access"],
+    "fingerprint": "abababababababababababababababababababababababababababababababab"
+  }
+}

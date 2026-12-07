@@ -17,6 +17,7 @@ with the adversarial view.
 | Router config backups | The entire network configuration |
 | AnyDesk on the gaming PC | Full control of that PC for whoever is let in |
 | Connected apps' tokens | Read access to the cards the owner ticked, from one machine |
+| AnyDesk reporters' tokens | Reports about AnyDesk on one PC, from that PC; they read nothing |
 
 ## Trust boundaries
 
@@ -30,10 +31,12 @@ with the adversarial view.
    as the owner's and the token belongs to that machine.
 6. **Read service → NetSentry.** The service is exposed to the tailnet, so
    NetSentry reads its files as untrusted input; it cannot give anyone access.
-
 7. **AnyDesk's files → PC agent.** Ordinary users of the PC can write some of them,
    and a visitor chooses its own name. Read with limits, parsed strictly, never
    passed on as they are.
+8. **AnyDesk reporter → read service → NetSentry.** The only thing another machine can
+   write. Checked strictly on both sides, one small file per reporter, its times and
+   names not believed; no report starts an action.
 
 ## Adversaries
 
@@ -55,7 +58,9 @@ with the adversarial view.
 | **Elevation** — bot process escaping its sandbox | `NoNewPrivileges`, `ProtectSystem=strict`, scoped `ReadWritePaths`, `PrivateTmp` | ✅ |
 | **Spoofing** a connected app (copied token, other machine) | Token bound to Tailscale's stable machine id; other users', shared and tagged machines refused; no answer from tailscaled = refused; owner told | ✅ |
 | **Spoofing** while connecting (seen or guessed code) | 8-character code, 10 min, one use, 5 tries; the owner's tap shows the machine's name from Tailscale and a number both sides calculate | ✅ |
-| **Elevation** — read service compromised | Own user, sandbox, no access to NetSentry's files, tailnet addresses only; no actions exist; the list of apps is NetSentry's | ✅ |
+| **Elevation** — read service compromised | Own user, sandbox, no access to NetSentry's files, tailnet addresses only; no actions exist; the lists of apps and reporters are NetSentry's | ✅ |
+| **Tampering** — false AnyDesk reports (stolen token, hostile PC or read service) | Token bound to its machine and role; a report speaks for its own PC only, strict check, size and rate limits; worst case is a false or missing message | ◑ not for a compromised PC or read service |
+| **Silenced reporter** | "No news" after 12 min, never "nobody"; message when the PC is online in Tailscale and silent for 15 min | ✅ detect |
 | **Removed app returns** with a restored backup | Random revision in the list and its export; a mismatch pauses all apps until confirmed | ◑ not for a whole disk image |
 | **Stranger on the PC** through AnyDesk | `anydesk`: urgent alert for an unknown device, changed protection settings, off in two taps; prevention (allow-list, two-factor) is set by hand in AnyDesk | ✅ detect |
 | **Lock-out** by switching AnyDesk off | The PC sets up and checks the restart before it stops the service; the start type stays as it is | ✅ |
@@ -81,6 +86,9 @@ with the adversarial view.
   of its visitors. It gets no shell on the PC and no AnyDesk password.
 - **A connected app proves its machine, not the program.** Anything running as
   the owner there can read the same cards.
+- **An AnyDesk reporter runs in the owner's account.** Whoever controls that account
+  can stop it or send false reports with its token. A compromised read service can do
+  the same for every PC that reports, and sees the ids in the last reports.
 - **Text in cards can come from hostile devices** (names, domains). It is cleaned
   and limited, but an AI agent that obeys what it reads can still be fooled.
 - **Telegram is a third party.** A Telegram-side compromise or a leaked token is

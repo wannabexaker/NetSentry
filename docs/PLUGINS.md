@@ -200,11 +200,11 @@ summary, open)` items from `integrations()`: only what it already knows, `[]` wh
 is not configured. `open` is the callback data of its own screen, which ends in
 `ui.integrations_row(ctx)`, the way back. A plugin that fails is shown as not known.
 Today: `connected_apps` (one per app), `home_assistant`, `workstation`, `ai_control`,
-`anydesk`, `hidway_ops` and `remote_keyboard`.
+`anydesk` (one per PC), `hidway_ops` and `remote_keyboard`.
 
 **➕ Add** has a button for each `IntegrationOffer(title, icon, open)` that a plugin
-returns from `integration_offers()`: AI Mission Control and Another app
-(`connected_apps`). Integrations that can only be set up in `config.yaml` are listed
+returns from `integration_offers()`: AI Mission Control, Another app and, with
+`anydesk` enabled, AnyDesk on another PC (`connected_apps`). Integrations that can only be set up in `config.yaml` are listed
 as text with what to do; that table is in the plugin, because a plugin that is not
 enabled is not loaded.
 
@@ -248,6 +248,11 @@ and `pairing.json`. The process that answers the apps is
 user; what it leaves in `<dir>/inbox/` is read as untrusted input. While a code
 is open, a thread looks there every 2 seconds.
 
+It also connects **reporters**: PCs that send reports about AnyDesk and see nothing
+(`tools/anydesk-reporter`). They have their own list and export, `reporters.json`; a
+program is on one of the two lists, as the owner chose before there was a code. At most
+10, one per machine. `anydesk` gets them from `reporters()` and `report_of(id)`.
+
 A plugin offers a card by returning `Card(id, title, state, summary, lines,
 updated)` from `card()`: only what it already knows, no network or router call,
 never raising; `None` = nothing to show. States are `ok`, `attention`, `bad` and
@@ -262,8 +267,8 @@ differ at start-up all apps stay paused until the owner confirms the list.
 Health: "Connected apps: read service" (no heartbeat for 3 minutes) and
 "Connected apps: files for the read service" (cannot be written).
 
-State: `connected_apps/apps.json` (the list; token hashes, never tokens) and
-`seen.json` (last use, what the owner was told).
+State: `connected_apps/apps.json` and `reporters.json` (the lists; token hashes, never
+tokens) and `seen.json` (last use, what the owner was told).
 
 | Key | Type | Default | Notes |
 |---|---:|---|---|
@@ -431,7 +436,8 @@ shown again instead of acted on.
 ## `anydesk`
 
 `/anydesk`: AnyDesk on the gaming PC: off, available or in use, the last sessions,
-alerts, off for 30 minutes or 2 hours. Guide:
+alerts, off for 30 minutes or 2 hours. The same without "off" for PCs that send
+[reports](WORKSTATION.md#anydesk-on-another-pc). Guide:
 [WORKSTATION.md](WORKSTATION.md#anydesk-anydesk). It borrows the
 [`workstation`](#workstation) plugin's agent and runs pc-agent's four fixed words
 `anydesk status`, `anydesk off 30`, `anydesk off 120` and `anydesk on`.
@@ -439,23 +445,30 @@ alerts, off for 30 minutes or 2 hours. Guide:
 Schedule: `watch` every `poll_minutes`, only when the newest reading of the PC
 says it is on. With the workstation's `poll_minutes: 0` nothing tells it that the
 PC came on, so it only looks after you opened `/pc` or `/anydesk`. An agent
-without these actions is asked once an hour.
+without these actions is asked once an hour. Reports are looked for every 5 seconds in
+a thread of its own, through `connected_apps`; without that plugin there are none.
 
 Messages: `urgent` unknown device connected; `info` known device connected or left
 (can be switched off); `recovery` unknown device left; `attention` someone may be
-connected (two looks in a row) and changed protection settings. The first run
+connected (two looks in a row), changed protection settings, and a PC that is online
+in Tailscale but has not reported for 15 minutes (with `recovery`). The first run
 takes what it finds as known and only announces a session that is active now.
 
 State: `anydesk/state.json` (0600): sessions with their AnyDesk ids for 90 days,
-your named devices until you forget them, the accepted protection settings, what was announced. No card
-for connected apps. `/health`: `AnyDesk watch` (the log could not be read on three
-looks in a row) and `AnyDesk comes back` (still off ten minutes after its time).
+your named devices until you forget them, the accepted protection settings, what was
+announced. PCs that report are under `reported`, by Tailscale's stable id; one you
+removed is forgotten after 90 days. No card for connected apps. `/health`: `AnyDesk watch` (the log could not be read on three
+looks in a row) and `AnyDesk comes back` (still off ten minutes after its time); for each PC that
+reports `AnyDesk reports from <pc>` (online but silent) and, when its log cannot be
+read, `AnyDesk log on <pc>`.
 
-Callback data: `anydesk:h` (main / refresh), `:new` (as a new message), `:s`
+Callback data: `anydesk:l` (all PCs, or the only one), `:r` (the same, refreshed), `:h`
+(main / refresh), `:new` (as a new message), `:s`
 (sessions), `:d` (devices), `:p` (protection), `:q:1|0` and `:qa` (messages about
 known devices), `:a:30|120` and `:e` (ask: off), `:y:<minutes>:<token>` (off), `:on`,
 `:n` (cancel), `:m:<ref>` / `:k:<ref>` (this is mine), `:g:<ref>:<i>` (its name),
-`:f:<ref>` (forget), `:w:<ref>` / `:wp:<ref>` (it was me). References are random;
+`:f:<ref>` (forget), `:w:<ref>` / `:wp:<ref>` (it was me). `h`, `new`, `s`, `p` and `q`
+end in `:<ref>` of the PC when it is one that reports. References are random;
 an AnyDesk id is never in them.
 
 | Key | Type | Default | Notes |

@@ -14,7 +14,8 @@ new host and Operations for an existing deployment.
 - [Troubleshooting](TROUBLESHOOTING.md) — bot, DNS, router, dashboard, health,
   and AI-server failure paths.
 - [Gaming PC](WORKSTATION.md) — `/pc`, `/aicontrol` and `/anydesk`: watch, wake and
-  manage a PC from Telegram through a restricted key, and see who uses AnyDesk on it.
+  manage a PC from Telegram through a restricted key, and see who uses AnyDesk on it
+  and on your other PCs.
 - [HIDway from the phone](HIDWAY_OPS.md) — `/hidway`: HIDway's connected PCs,
   unknown keys, and approving HIDway updates.
 - [Locator](LOCATOR.md) — `/where`: rough position of every WiFi device, and
@@ -42,6 +43,7 @@ new host and Operations for an existing deployment.
 - [Read access](READ_ACCESS.md) — the read-only JSON contract another program
   may query over a pinned SSH key.
 - [Connected apps](CONNECTED_APPS.md) — `/integrations` → Add: programs on your other
-  machines that show NetSentry's cards; set-up, the HTTP contract for app authors, limits.
+  machines that show NetSentry's cards, or report AnyDesk; set-up, the HTTP contract
+  for app authors, limits.
 - [Telegram UI conventions](UI.md) — how every message and button should look.
 - [Changelog](../CHANGELOG.md) — release history.

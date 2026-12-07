@@ -13,7 +13,8 @@ components.
 - The LAN dashboard exposes device metadata to anyone holding a valid session
   cookie and able to reach the bound socket.
 - Connected apps reach only the read service, a separate process and user that
-  can read the exported cards and nothing else of NetSentry.
+  can read the exported cards and nothing else of NetSentry. Apps can only look.
+  AnyDesk reporters can only leave a report there, which NetSentry reads as untrusted.
 - External tools (`git`, `yt-dlp`, `ping`, `vnstat`) are separate processes.
 
 ## Required controls
@@ -88,6 +89,8 @@ Off until the read service is installed ([CONNECTED_APPS.md](CONNECTED_APPS.md))
 - An app proves its machine, not itself: tick only the cards that every program
   of yours on that machine may see.
 - Allow a connection only when you started it and both numbers are the same.
+- An AnyDesk reporter is no proof that nobody is connected: the account it runs in can
+  stop it or make it lie. Set AnyDesk's allow-list on that PC as well.
 - Review the apps in `/integrations` now and then, and always after restoring a
   whole disk image: an app removed since would be back, and only a restore of NetSentry's own
   backup is noticed.
@@ -112,7 +115,7 @@ copies, define retention, and do not attach raw files to public issues.
 
 1. Stop the service if router control may be compromised.
 2. Revoke the Telegram token and RouterOS SSH key. Stop `netsentry-read` and
-   remove the connected apps.
+   remove the connected apps and AnyDesk reporters.
 3. Rotate vault secrets and the vault master key.
 4. Review journald, `alerts.jsonl`, RouterOS logs, and recent configuration.
 5. Restore from a known-good router backup if required.

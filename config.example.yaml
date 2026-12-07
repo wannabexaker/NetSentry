@@ -158,8 +158,8 @@ plugins:
       timeout_s: 10
 
   - name: connected_apps              # in /integrations: your other machines may show the
-    enabled: false                    # cards you tick (look only, Tailscale only). Install the
-    config:                           # read service first: docs/CONNECTED_APPS.md
+    enabled: false                    # cards you tick, or report AnyDesk (Tailscale only). Install
+    config:                           # the read service first: docs/CONNECTED_APPS.md
       dir: /var/lib/netsentry-read    # shared with the read service; without it: off
       port: 8790                      # only shown; the service's own is in its unit
       export_seconds: 60              # how often the cards are written
@@ -222,9 +222,9 @@ plugins:
     config: {}                        # no keys: uses the workstation plugin's PC (docs/WORKSTATION.md)
 
   - name: anydesk                     # /anydesk: is someone using AnyDesk on that PC? Alerts,
-    enabled: false                    # and off for a while. Uses the workstation plugin's PC.
-    config:                           # docs/WORKSTATION.md#anydesk-anydesk
-      poll_minutes: 2                 # only while the PC is known to be on; 0 = only when asked
+    enabled: false                    # and off for a while. Uses the workstation plugin's PC,
+    config:                           # and PCs that report: docs/WORKSTATION.md#anydesk-anydesk
+      poll_minutes: 2                 # workstation's PC, while it is on; 0 = only when asked
 
   - name: remote_keyboard             # dashboard "Remote": type and use the mouse on the PC
     enabled: false                    # off unless enabled AND relay_host set (or transport: local);

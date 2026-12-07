@@ -5,6 +5,10 @@ what NetSentry knows: health, open findings, energy, smart home. It connects
 once, with a code and one tap in Telegram, and from then on may **look** at the
 cards you ticked. It cannot change anything: there is no request for that.
 
+The other way round, a PC can **report** who uses AnyDesk on it. Such a reporter is
+connected the same way and can see nothing. A program has one of the two roles, which
+you choose in Telegram before there is a code; its token is worth nothing for the other.
+
 It needs [Tailscale](https://tailscale.com) on both machines, signed in as the
 same user. There is no other way in.
 
@@ -60,6 +64,16 @@ installer does not touch the firewall), for example
    machine's name comes from Tailscale. If you chose AI Mission Control and the app
    gives another name, the question says so.
 
+### Connect a PC that reports AnyDesk
+
+`/integrations` → **➕ Add** → **AnyDesk on another PC** (shown when the `anydesk` plugin
+is enabled). The steps on the PC are in
+[tools/anydesk-reporter](../tools/anydesk-reporter/README.md). The question is then
+"**AnyDesk reporter** may tell NetSentry about AnyDesk on **laptop**. It can see nothing
+here." One reporter per PC: connecting a PC again replaces the old one after your tap.
+What it reports is in [`/anydesk`](WORKSTATION.md#anydesk-on-another-pc). Pausing and
+removing work as below; everything there about apps counts for reporters too.
+
 ### Change, pause or remove
 
 `/integrations` lists every app with its machine and when it last asked. Tap one to
@@ -103,6 +117,8 @@ own tests check; use them in yours.
 | `GET /v1/pair` | token | `pending`, `allowed`, `refused` or `expired` |
 | `GET /v1/capabilities` | token | versions, and which cards this app may see |
 | `GET /v1/cards` | token | the cards |
+| `POST /v1/report/pair`, `GET /v1/report/pair` | as above | the same, for a reporter |
+| `POST /v1/report/anydesk` | reporter's token | `200`, always the same |
 
 Anything else is `404`, another method on these paths `405`.
 
@@ -223,6 +239,60 @@ in the last 24 hours, also when the problem is over.
 Limits: 24 cards, 20 lines each; `Id` 32 characters, `Title` and `Label` 60,
 `Summary` and `Value` 200; 64 KB in all. Times carry their offset.
 
+### Reporting
+
+For a program that tells NetSentry about AnyDesk on its machine; NetSentry's own is
+[tools/anydesk-reporter](../tools/anydesk-reporter/README.md). Pair as above, but with
+`/v1/report/pair`. A code for an app is refused there, and a reporter's code on
+`/v1/pair`, both with `wrong-role`. That costs no try, and the code stays good.
+
+`POST /v1/report/anydesk` with the token and `Content-Type: application/json`, at most
+16 KB, at most 12 a minute. Send one when something changes and at least every 5 minutes:
+
+```json
+{
+  "schema": "netsentry.anydesk/1",
+  "time": "2026-12-07T12:00:00Z",
+  "install": "portable",
+  "version": "9.8.2",
+  "signer_ok": true,
+  "running": true,
+  "online": true,
+  "off_until": null,
+  "processes": 4,
+  "trace": "ok",
+  "unexplained": null,
+  "active": [
+    {"dir": "in", "peer": "100200300", "alias": "Phone", "since": "2026-12-07T11:48:02Z", "auth": "token"}
+  ],
+  "recent": [
+    {"dir": "out", "peer": "400500600", "alias": "", "start": "2026-12-06T09:00:00Z", "end": "2026-12-06T09:15:00Z", "auth": null}
+  ],
+  "settings": {
+    "acl": null,
+    "acl_count": 0,
+    "interactive": "default",
+    "direct": "default",
+    "password_profiles": ["_unattended_access"],
+    "fingerprint": "abababababababababababababababababababababababababababababababab"
+  }
+}
+```
+
+The fields are those of [pc-agent's answer](../tools/pc-agent/README.md#anydesk). Here
+they are checked strictly: every field must be there, no other may be, `active` has at
+most 10 sessions and `recent` 20, ids are 6 to 12 digits, times are UTC. Anything else is refused whole
+with `bad-request`. The answer holds nothing:
+
+```json
+{
+  "Schema": "netsentry.taken/1"
+}
+```
+
+Only the last report of each reporter is kept. NetSentry goes by its own clock for when
+it came, and corrects the times in it when `time` is off.
+
 ### Errors
 
 ```json
@@ -247,9 +317,10 @@ Decide by `Error`; `Message` may change.
 | 404, 405 | `not-found`, `wrong-method` | |
 | 409 | `no-pairing` | No code is open: ended, used, cancelled, or too many wrong tries. Start again in Telegram |
 | 409 | `token-in-use` | Make a new token |
-| 413, 431 | `too-large` | Body over 2 KB, or the whole request over 10 KB |
+| 409 | `wrong-role` | The open code is for the other kind of program. Let the user choose again in Telegram |
+| 413, 431 | `too-large` | Body over 2 KB (a report: 16 KB), or the whole request over 10 KB (a report: 24 KB) |
 | 415 | `not-json` | Wrong `Content-Type` |
-| 429 | `rate-limited` | 60 requests a minute per machine, 10 pairing posts an hour; see `Retry-After` |
+| 429 | `rate-limited` | 60 requests a minute per machine, 12 reports a minute per reporter, 10 pairing posts an hour; see `Retry-After` |
 | 500 | `error` | A bug in the service |
 | 503 | `no-identity` | Tailscale on the host did not answer; try later |
 | 503 | `not-ready` | NetSentry's files are missing or damaged; try later |
@@ -274,10 +345,13 @@ only under another account or on another machine.
 |---|---|
 | A connected machine is compromised | The attacker reads the cards you ticked, until you remove the app. No way into NetSentry, the router or the host |
 | The token is copied to another machine | Refused, and you are told |
+| A reporter's token is stolen, and used on its own PC | The thief can send false reports about AnyDesk on that PC: hide a visitor, or invent one. It reads nothing, not even earlier reports, and cannot speak for another PC |
 | Someone sees the code | They would have to be on one of your own Tailscale machines, and you would see its real name before allowing |
 | Someone guesses codes | Five tries among about 200 billion |
 | Someone else's machine in your tailnet, or one shared into it | Refused before anything else is looked at |
-| The read service is compromised | It reads the exported cards and can show them to anyone in the tailnet. It cannot read NetSentry's state, vault or router key, cannot put an app on NetSentry's list, and its sandbox reaches tailnet addresses only |
+| The read service is compromised | It reads the exported cards and can show them to anyone in the tailnet. It cannot read NetSentry's state, vault or router key, cannot put an app or a reporter on NetSentry's list, and its sandbox reaches tailnet addresses only. **Since 0.49.0 it also sees the last report of each reporter, with AnyDesk ids, and can hold back, change or invent reports.** The gaming PC is not affected: NetSentry asks it directly |
+| A report is hostile | Checked by the service and again by NetSentry, limited in size, shown as plain text. It can cause false messages about its own PC, and no action: there is none a report could start |
+| A reporter is stopped | No news is shown as "no news since 18:20", never as "nobody". When the PC is online in Tailscale and silent for 15 minutes, you are told |
 | Tailscale does not answer | Everyone is refused |
 | NetSentry stops | The cards get older, and say so |
 | NetSentry is restored from its own backup, or moved to a new host | All apps are paused until you confirm the list |
@@ -295,8 +369,12 @@ are shortened. The smart-home card has neither.
 
 | Process | Reads | Writes |
 |---|---|---|
-| NetSentry, plugin `connected_apps` | `inbox/`, as untrusted input | `export/`: `cards.json`, `apps.json`, `pairing.json` |
-| `netsentry-read`: own user, no shell, sandboxed ([unit](../deploy/netsentry-read.service)) | `export/`, again for every request | `inbox/`: `usage.json` (heartbeat, use, refusals), `request.json` (the app that gave the right code) |
+| NetSentry, plugin `connected_apps` | `inbox/`, as untrusted input | `export/`: `cards.json`, `apps.json`, `reporters.json`, `pairing.json` |
+| `netsentry-read`: own user, no shell, sandboxed ([unit](../deploy/netsentry-read.service)) | `export/`, again for every request | `inbox/`: `usage.json` (heartbeat, use, refusals), `request.json` (the program that gave the right code), `anydesk-<id>.json` (the last report of each reporter; removed with it) |
+
+Apps and reporters are two lists in two files, so neither can be taken for the other.
+Without `reporters.json` (NetSentry before 0.49.0) there are no reporters; when it is
+damaged, reports are refused with `not-ready` and the apps go on.
 
 The folder above them belongs to root, so neither side can replace a folder with
 a link. `export/` is `<netsentry user>:netsentry-read` and `inbox/`

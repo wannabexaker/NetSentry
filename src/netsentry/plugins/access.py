@@ -7,7 +7,8 @@ with the commands to check, restart and follow it, where the code, config,
 vault, state and backups live, and whether the router (and, when configured,
 the gaming PC and the HIDway relay) answer from here. Buttons open the
 dashboard and reuse /health, /snapshot and /restart when those are loaded. One
-line counts the connected apps (/integrations, /apps), which may only read.
+line counts the connected apps (/integrations, /apps), which may only read, and the
+AnyDesk reporters, which may only report.
 `➕ New computer` lists the steps to give another computer ssh access.
 
 What it never shows: keys, tokens, passwords, vault values, chat ids, the

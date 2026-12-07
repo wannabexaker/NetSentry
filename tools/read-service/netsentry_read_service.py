@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""NetSentry read service — answers apps the owner connected, and changes nothing.
+"""NetSentry read service — answers apps the owner connected, and takes one kind of
+report from reporters he connected. It changes nothing and passes on no command.
 
 It runs apart from NetSentry, as its own system user (``netsentry-read``,
 deploy/netsentry-read.service), and never imports it. Two folders are all it
@@ -8,24 +9,29 @@ shares with NetSentry:
     <dir>/export/  written by NetSentry, only read here
         cards.json     the cards, already cleaned
         apps.json      who may ask: token hash, machine, allowed cards, paused
-        pairing.json   the open pairing (salted hash of the code) and how the
-                       last ones ended
+        reporters.json who may report: token hash, machine, paused
+        pairing.json   the open pairing (salted hash of the code, for which role)
+                       and how the last ones ended
     <dir>/inbox/   written here, read by NetSentry as untrusted input
         usage.json     heartbeat, use and refusals per app, wrong codes
-        request.json   the one app that gave the right code
+        request.json   the one program that gave the right code
+        anydesk-<id>.json   the last report of each reporter
 
-So it can be asked to show cards and can pass on "this app would like to
-connect"; only NetSentry, after the owner's tap, can put an app on the list.
+So it can be asked to show cards, can take a report about AnyDesk, and can pass on
+"this program would like to connect"; only NetSentry, after the owner's tap, can put
+a program on a list. The two roles have two lists: a request looks only in the list
+of its own route, so an app cannot report and a reporter sees nothing.
 
 It listens on this machine's Tailscale IPv4 address and nowhere else. Every
 request must come from a machine tailscaled can name, of the same Tailscale
 user and tailnet as this one, and carry a token that belongs to that very
 machine. The files are read again for every request: a removed app is refused
 on its next one, and a file that is missing or damaged means 503, never an
-older list kept in memory.
+older list kept in memory. Only a missing reporters.json is normal (a NetSentry
+older than 0.49.0): there are no reporters then.
 
-Standard library only; run it as ``python3 -I``. Tokens, codes and hashes are
-never logged. The contract is in docs/CONNECTED_APPS.md.
+Standard library only; run it as ``python3 -I``. Tokens, codes, hashes and anything
+from a report are never logged. The contract is in docs/CONNECTED_APPS.md.
 """
 
 from __future__ import annotations
@@ -70,16 +76,22 @@ APPS_SCHEMA = "netsentry.apps/1"
 PAIRING_SCHEMA = "netsentry.pairing/1"
 USAGE_SCHEMA = "netsentry.usage/1"
 REQUEST_SCHEMA = "netsentry.pair-request/1"
+REPORTERS_SCHEMA = "netsentry.reporters/1"
+REPORT_SCHEMA = "netsentry.anydesk-report/1"    # the file in inbox/
+ANYDESK_SCHEMA = "netsentry.anydesk/1"          # what a reporter sends
+VIEWER, REPORTER = "viewer", "reporter"
 
 MAX_FILE_BYTES = 64 * 1024
 MAX_LINE_BYTES = 2 * 1024
 MAX_BODY_BYTES = 2 * 1024
 MAX_REQUEST_BYTES = 10 * 1024    # first line, headers and body together
+MAX_REPORT_BYTES = 16 * 1024    # the body of a report, once its token was accepted
 MAX_CONNECTIONS = 16
 MAX_CONNECTIONS_PER_ADDRESS = 4
 CONNECTION_S = 10.0             # a whole request, however slowly it is sent
 REQUESTS_PER_MINUTE = 60
 PAIR_POSTS_PER_HOUR = 10
+REPORTS_PER_MINUTE = 12
 WHOIS_CACHE_S = 30.0
 WATCH_EVERY_S = 15.0            # usage file + "is this still our address?"
 HEARTBEAT_EVERY_S = 60.0
@@ -95,6 +107,11 @@ _APP_ID = re.compile(r"[0-9a-f]{8}")
 _STABLE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CARD_ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _STATES = ("ok", "attention", "bad", "unknown")
+_REPORT_FILE = re.compile(r"\.?anydesk-([0-9a-f]{8})\.json(?:\.tmp)?")
+_PEER = re.compile(r"[0-9]{6,12}")
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,5}){1,3}")
+_PROFILE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 MESSAGES = {
     "bad-request": "The request could not be read.",
@@ -113,6 +130,7 @@ MESSAGES = {
     "no-pairing": "No connection is open. Start one in NetSentry.",
     "wrong-code": "The code is not right.",
     "token-in-use": "Make a new token for each connection.",
+    "wrong-role": "This code is for another kind of program. Start again in NetSentry.",
     "error": "Something went wrong.",
 }
 
@@ -209,6 +227,7 @@ class Pairing:
     salt: bytes = field(repr=False)
     code_hash: str = field(repr=False)
     expires: float
+    role: str                                   # what the owner chose to connect
 
 
 @dataclass(frozen=True)
@@ -232,6 +251,19 @@ class Export:
     def apps(self) -> list[App]:
         return self._load("apps.json", _parse_apps)
 
+    def reporters(self) -> list[App]:
+        """Who may report. No file: NetSentry knows of no reporters (yet)."""
+        try:
+            (self._folder / "reporters.json").lstat()
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            raise NotReady(f"reporters.json: {type(exc).__name__}") from None
+        return self._load("reporters.json", _parse_reporters)
+
+    def listed(self, role: str) -> list[App]:
+        return self.reporters() if role == REPORTER else self.apps()
+
     def cards(self) -> dict[str, Any]:
         return self._load("cards.json", _parse_cards)
 
@@ -251,6 +283,20 @@ def _parse_apps(data: dict[str, Any]) -> list[App]:
         apps.append(App(a["Id"], a["StableID"], a["TokenHash"], frozenset(a["Cards"]), a["Paused"]))
     _need(len({a.id for a in apps}) == len({a.token_hash for a in apps}) == len(apps))
     return apps
+
+
+def _parse_reporters(data: dict[str, Any]) -> list[App]:
+    """Like the apps, without cards: there is nothing a reporter may see."""
+    _need(data["Schema"] == REPORTERS_SCHEMA and _matches(_HEX32, data["Revision"])
+          and isinstance(data["Reporters"], list))
+    found = []
+    for r in data["Reporters"]:
+        _need(isinstance(r, dict) and _matches(_APP_ID, r["Id"])
+              and _matches(_STABLE_ID, r["StableID"]) and _matches(_HEX64, r["TokenHash"])
+              and isinstance(r["Paused"], bool))
+        found.append(App(r["Id"], r["StableID"], r["TokenHash"], frozenset(), r["Paused"]))
+    _need(len({r.id for r in found}) == len({r.token_hash for r in found}) == len(found))
+    return found
 
 
 def _parse_cards(data: dict[str, Any]) -> dict[str, Any]:
@@ -273,9 +319,10 @@ def _parse_pairing(data: dict[str, Any]) -> PairingFile:
     if opened is not None:
         _need(isinstance(opened, dict) and _matches(_HEX32, opened["Id"])
               and _matches(_HEX32, opened["Salt"]) and _matches(_HEX64, opened["CodeHash"])
-              and _number(opened["Expires"]))
+              and _number(opened["Expires"])
+              and opened.get("Role", VIEWER) in (VIEWER, REPORTER))     # none before 0.49.0
         current = Pairing(opened["Id"], bytes.fromhex(opened["Salt"]), opened["CodeHash"],
-                          float(opened["Expires"]))
+                          float(opened["Expires"]), opened.get("Role", VIEWER))
     done = []
     for d in data["Done"]:
         _need(isinstance(d, dict) and _matches(_HEX64, d["TokenHash"])
@@ -311,6 +358,88 @@ def clean_name(value: str) -> str:
     """One line of visible characters (no controls, zero-width or direction marks)."""
     return " ".join("".join(
         " " if unicodedata.category(ch)[0] in "CZ" else ch for ch in value).split())
+
+
+# ─── a report about AnyDesk ──────────────────────────────────────────
+# The JSON of pc-agent's ``anydesk status`` and nothing else. NetSentry parses what
+# is stored here once more and trusts none of it.
+
+def _maybe(ok: Callable[[Any], bool]) -> Callable[[Any], bool]:
+    return lambda value: value is None or ok(value)
+
+
+def _one_of(*allowed: str) -> Callable[[Any], bool]:
+    return lambda value: isinstance(value, str) and value in allowed
+
+
+def _count(value: Any) -> bool:
+    return type(value) is int and 0 <= value <= 1_000_000
+
+
+def _flag(value: Any) -> bool:
+    return isinstance(value, bool)
+
+
+def _utc(value: Any) -> bool:
+    if not _matches(_UTC, value):
+        return False
+    datetime.fromisoformat(value[:-1])          # ValueError: no such day or hour
+    return True
+
+
+def _list_of(ok: Callable[[Any], bool], most: int) -> Callable[[Any], bool]:
+    return lambda value: isinstance(value, list) and len(value) <= most and all(map(ok, value))
+
+
+def _object(**fields: Callable[[Any], bool]) -> Callable[[Any], bool]:
+    """Exactly these fields, each as it should be."""
+    return lambda value: (isinstance(value, dict) and value.keys() == fields.keys()
+                          and all(ok(value[name]) for name, ok in fields.items()))
+
+
+_SESSION: dict[str, Callable[[Any], bool]] = {
+    "dir": _one_of("in", "out"), "peer": _maybe(lambda v: _matches(_PEER, v)),
+    "alias": lambda v: _text(v, 40), "auth": _maybe(_one_of("user", "password", "token"))}
+_REPORT = _object(
+    schema=_one_of(ANYDESK_SCHEMA), time=_utc, install=_one_of("service", "portable", "none"),
+    version=_maybe(lambda v: _matches(_VERSION, v)), signer_ok=_maybe(_flag),
+    running=_maybe(_flag), online=_maybe(_flag), off_until=_maybe(_utc), processes=_maybe(_count),
+    trace=_one_of("ok", "missing", "unreadable", "unfamiliar"),
+    unexplained=_maybe(_one_of("backend", "other")),
+    active=_maybe(_list_of(_object(since=_utc, **_SESSION), 10)),
+    recent=_list_of(_object(start=_utc, end=_maybe(_utc), **_SESSION), 20),
+    settings=_maybe(_object(
+        acl=_maybe(_flag), acl_count=_count,
+        interactive=_maybe(_one_of("always", "window", "never", "default")),
+        direct=_maybe(_one_of("on", "off", "default")),
+        password_profiles=_list_of(lambda v: _matches(_PROFILE, v), 10),
+        fingerprint=_maybe(lambda v: _matches(_HEX64, v)))))
+
+
+def _clean_alias(value: str) -> str:
+    """A visitor chose it. Cleaned, not refused: a name must not stop the reports."""
+    return " ".join("".join(ch if unicodedata.category(ch)[0] in "LN" or ch in "._@-" else " "
+                            for ch in value).split())
+
+
+def _no_twins(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("a field twice")
+    return out
+
+
+def parse_report(raw: bytes) -> dict[str, Any]:
+    """The report; ValueError when anything in it is not as it should be."""
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=_no_constant,
+                          object_pairs_hook=_no_twins)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    _need(_REPORT(data))
+    for session in (*(data["active"] or ()), *data["recent"]):
+        session["alias"] = _clean_alias(session["alias"])
+    return data
 
 
 # ─── who is calling ──────────────────────────────────────────────────
@@ -552,23 +681,30 @@ class Usage:
 class Api:
     """Everything between "a request came in" and "this is the answer"."""
 
-    ROUTES = {"/v1/capabilities": ("GET",), "/v1/cards": ("GET",), "/v1/pair": ("GET", "POST")}
+    ROUTES = {"/v1/capabilities": ("GET",), "/v1/cards": ("GET",), "/v1/pair": ("GET", "POST"),
+              "/v1/report/pair": ("GET", "POST"), "/v1/report/anydesk": ("POST",)}
+    # The route says what a program wants to become; the owner's choice must agree.
+    PAIR_ROLES = {"/v1/pair": VIEWER, "/v1/report/pair": REPORTER}
 
     def __init__(self, folder: Path, tailscale: Tailscale, me: Self, *,
                  now: Callable[[], float] = time.time,
                  mono: Callable[[], float] = time.monotonic) -> None:
         self.tailscale, self.me = tailscale, me
         self.export = Export(folder / "export")
+        self._inbox = folder / "inbox"
         self._request_file = folder / "inbox" / "request.json"
         self.usage = Usage(folder / "inbox" / "usage.json", now)
         self._now = now
         self._requests = Limiter(REQUESTS_PER_MINUTE, 60.0, mono)
         self._pair_posts = Limiter(PAIR_POSTS_PER_HOUR, 3600.0, mono)
+        self._reports = Limiter(REPORTS_PER_MINUTE, 60.0, mono)
         self._pair_lock = threading.Lock()      # one code is checked at a time
+        self._report_lock = threading.Lock()    # one report is stored, or old ones removed
 
     def answer(self, method: str, path: str, headers: Any, address: str, port: int,
-               body: Callable[[], bytes]) -> tuple[int, dict[str, Any]]:
-        """(status, JSON) or Refuse. ``body`` is only called when one is wanted."""
+               body: Callable[[int], bytes]) -> tuple[int, dict[str, Any]]:
+        """(status, JSON) or Refuse. ``body`` (given the most bytes it may have) is
+        only called when one is wanted."""
         try:
             # A tailnet machine has one IPv4 address, so this is per machine, and
             # it also keeps strangers from making us ask tailscaled without end.
@@ -580,9 +716,12 @@ class Api:
                 raise Refuse(404, "not-found")
             if method not in allowed:
                 raise Refuse(405, "wrong-method", {"Allow": ", ".join(allowed)})
-            if path == "/v1/pair":
-                return self._pair(headers, machine, body) if method == "POST" \
-                    else self._pair_state(headers, machine)
+            role = self.PAIR_ROLES.get(path)
+            if role is not None:
+                return self._pair(role, headers, machine, body) if method == "POST" \
+                    else self._pair_state(role, headers, machine)
+            if path == "/v1/report/anydesk":
+                return self._report(headers, machine, body)
             return self._read(path, headers, machine)
         except NotReady as exc:
             log.warning("not ready: %s", exc)
@@ -596,14 +735,7 @@ class Api:
     # ─── reading cards ───────────────────────────────────────────
 
     def _read(self, path: str, headers: Any, machine: Machine) -> tuple[int, dict[str, Any]]:
-        token_hash = _bearer_hash(headers)
-        app = _app_with(self.export.apps(), token_hash)
-        if app is None:
-            raise Refuse(401, "unknown-token", {"WWW-Authenticate": "Bearer"})
-        self._right_machine(app, machine)
-        if app.paused:
-            self.usage.refused("paused", app.id)
-            raise Refuse(403, "paused")
+        app = self._caller(VIEWER, headers, machine)
         data = self.export.cards()
         cards = [c for c in data["Cards"] if c["Id"] in app.cards]
         age = int(self._now() - datetime.fromisoformat(data["Generated"]).timestamp())
@@ -615,15 +747,58 @@ class Api:
         return 200, {"Schema": "netsentry.capabilities/1", "ApiVersion": API_VERSION, **common,
                      "Cards": [{"Id": c["Id"], "Title": c["Title"]} for c in cards]}
 
+    def _caller(self, role: str, headers: Any, machine: Machine) -> App:
+        """Whose token this is, looked up in the list of this role only, or Refuse."""
+        token_hash = _bearer_hash(headers)
+        app = _app_with(self.export.listed(role), token_hash)
+        if app is None:
+            raise Refuse(401, "unknown-token", {"WWW-Authenticate": "Bearer"})
+        self._right_machine(app, machine)
+        if app.paused:
+            self.usage.refused("paused", app.id)
+            raise Refuse(403, "paused")
+        return app
+
     def _right_machine(self, app: App, machine: Machine) -> None:
         if not hmac.compare_digest(app.stable_id.encode(), machine.stable_id.encode()):
             self.usage.refused("wrong-machine", app.id, machine)
             raise Refuse(403, "wrong-machine")
 
+    # ─── taking a report ─────────────────────────────────────────
+
+    def _report(self, headers: Any, machine: Machine,
+                body: Callable[[int], bytes]) -> tuple[int, dict[str, Any]]:
+        """Store it for NetSentry. The answer is always the same and holds nothing."""
+        reporter = self._caller(REPORTER, headers, machine)
+        if not self._reports.allow(reporter.id):
+            raise Refuse(429, "rate-limited", {"Retry-After": "60"})
+        _need_json(headers)
+        try:
+            report = parse_report(body(MAX_REPORT_BYTES))
+        except ValueError:
+            raise Refuse(400, "bad-request") from None
+        with self._report_lock:
+            # Again: the owner may have removed or paused it while the body came in.
+            reporter = self._caller(REPORTER, headers, machine)
+            self._save(lambda: write_json_file(self._inbox / f"anydesk-{reporter.id}.json", {
+                "Schema": REPORT_SCHEMA, "Received": round(self._now(), 3), "Report": report}))
+        self.usage.used(reporter.id)
+        return 200, {"Schema": "netsentry.taken/1"}
+
+    def _drop_old_reports(self) -> set[str]:
+        """Remove the files of reporters that are gone; the ids of those that are not."""
+        with self._report_lock:
+            known = {r.id for r in self.export.reporters()}
+            for path in self._inbox.iterdir():
+                name = _REPORT_FILE.fullmatch(path.name)
+                if name is not None and name[1] not in known:
+                    path.unlink(missing_ok=True)
+        return known
+
     # ─── pairing ─────────────────────────────────────────────────
 
-    def _pair(self, headers: Any, machine: Machine,
-              body: Callable[[], bytes]) -> tuple[int, dict[str, Any]]:
+    def _pair(self, role: str, headers: Any, machine: Machine,
+              body: Callable[[int], bytes]) -> tuple[int, dict[str, Any]]:
         if not self._pair_posts.allow(machine.stable_id):
             raise Refuse(429, "rate-limited", {"Retry-After": "3600"})
         code, name, token_hash = _pair_body(headers, body)
@@ -636,18 +811,21 @@ class Api:
             if not hmac.compare_digest(code_hash(code, pairing.salt), pairing.code_hash):
                 self._save(lambda: self.usage.wrong_code(pairing.id))
                 raise Refuse(403, "wrong-code")
-            if _app_with(self.export.apps(), token_hash) is not None:
+            if pairing.role != role:            # the code stays good for the right program
+                raise Refuse(409, "wrong-role")
+            if _app_with(self.export.listed(role), token_hash) is not None:
                 raise Refuse(409, "token-in-use")
             self._save(lambda: write_json_file(self._request_file, {
-                "Schema": REQUEST_SCHEMA, "Pairing": pairing.id, "App": name,
+                "Schema": REQUEST_SCHEMA, "Pairing": pairing.id, "Role": role, "App": name,
                 "TokenHash": token_hash, "StableID": machine.stable_id,
                 "Machine": machine.name, "At": round(self._now())}))
-        log.info("an app gave the right code and waits for the owner")
+        log.info("a program gave the right code and waits for the owner")
         return 202, _pending(pairing.id, token_hash, machine)
 
-    def _pair_state(self, headers: Any, machine: Machine) -> tuple[int, dict[str, Any]]:
+    def _pair_state(self, role: str, headers: Any,
+                    machine: Machine) -> tuple[int, dict[str, Any]]:
         token_hash = _bearer_hash(headers)
-        app = _app_with(self.export.apps(), token_hash)
+        app = _app_with(self.export.listed(role), token_hash)
         if app is not None:
             self._right_machine(app, machine)
             return 200, _state("allowed")
@@ -657,7 +835,8 @@ class Api:
                 return 200, _state(result)
         request = self._last_request()
         if request is None or not hmac.compare_digest(request["TokenHash"], token_hash) \
-                or request["StableID"] != machine.stable_id:
+                or request["StableID"] != machine.stable_id \
+                or request.get("Role", VIEWER) != role:
             raise Refuse(401, "unknown-token", {"WWW-Authenticate": "Bearer"})
         current = pairing.open
         if current is not None and current.id == request["Pairing"] \
@@ -687,9 +866,14 @@ class Api:
     # ─── housekeeping ────────────────────────────────────────────
 
     def flush(self) -> None:
+        known: set[str] | None
         try:
-            known = {a.id for a in self.export.apps()}
+            reporters = self._drop_old_reports()
+            known = reporters | {a.id for a in self.export.apps()}
         except NotReady:
+            known = None
+        except OSError as exc:
+            log.warning("old reports could not be removed: %s", type(exc).__name__)
             known = None
         try:
             self.usage.flush(known)
@@ -713,12 +897,16 @@ def _app_with(apps: list[App], token_hash: str) -> App | None:
     return found
 
 
-def _pair_body(headers: Any, body: Callable[[], bytes]) -> tuple[str, str, str]:
+def _need_json(headers: Any) -> None:
     kind, _, _ = (headers.get("Content-Type") or "").partition(";")
     if kind.strip().lower() != "application/json":
         raise Refuse(415, "not-json")
+
+
+def _pair_body(headers: Any, body: Callable[[int], bytes]) -> tuple[str, str, str]:
+    _need_json(headers)
     try:
-        data = json.loads(body().decode("utf-8"), parse_constant=_no_constant)
+        data = json.loads(body(MAX_BODY_BYTES).decode("utf-8"), parse_constant=_no_constant)
     except (ValueError, RecursionError):
         raise Refuse(400, "bad-request") from None
     if not isinstance(data, dict):
@@ -757,6 +945,9 @@ class _Limited(io.RawIOBase):
     def readable(self) -> bool:
         return True
 
+    def allow(self, more: int) -> None:
+        self._left += more
+
     def readinto(self, buffer: Any) -> int:
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
@@ -778,8 +969,9 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self) -> None:
         super().setup()
         self.rfile.close()
-        self.rfile = io.BufferedReader(_Limited(        # type: ignore[assignment]
-            self.connection, MAX_REQUEST_BYTES, time.monotonic() + self.server.connection_s), 1024)
+        self._limited = _Limited(self.connection, MAX_REQUEST_BYTES,
+                                 time.monotonic() + self.server.connection_s)
+        self.rfile = io.BufferedReader(self._limited, 1024)     # type: ignore[assignment]
 
     def version_string(self) -> str:
         return "netsentry-read"
@@ -821,14 +1013,15 @@ class Handler(BaseHTTPRequestHandler):
             log.error("a request failed: %s", type(exc).__name__)
             self._refuse(Refuse(500, "error"))
 
-    def _body(self) -> bytes:
+    def _body(self, most: int) -> bytes:
         lengths = self.headers.get_all("Content-Length") or []
         if self.headers.get("Transfer-Encoding") or len(lengths) != 1 \
                 or not re.fullmatch(r"[0-9]{1,9}", lengths[0].strip()):
             raise Refuse(400, "bad-request")
         size = int(lengths[0])
-        if size > MAX_BODY_BYTES:
+        if size > most:
             raise Refuse(413, "too-large")
+        self._limited.allow(most - MAX_BODY_BYTES)      # only a report may be larger
         raw = self.rfile.read(size)
         if len(raw) != size:
             raise Refuse(400, "bad-request")

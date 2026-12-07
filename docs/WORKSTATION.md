@@ -305,6 +305,34 @@ own devices can connect, also when someone knows the password.
   two-factor prevent.
 - A portable AnyDesk is watched but cannot be switched off from here.
 
+### AnyDesk on another PC
+
+A laptop, or any Windows PC that NetSentry has no key for, can report by itself: a small
+program in your account there tells NetSentry over Tailscale whether AnyDesk is open and
+who is connected. It takes no commands, so `/anydesk` has no off button for that PC; to
+end a session, close AnyDesk there. The `workstation` plugin is not needed for it.
+
+1. On the NetSentry host, install or update the read service and enable
+   `connected_apps` ([CONNECTED_APPS.md](CONNECTED_APPS.md#set-up-once)) and `anydesk`.
+2. In Telegram: `/integrations` → **➕ Add** → **AnyDesk on another PC** → **🔑 Get the code**.
+3. On that PC, run `install.ps1` from
+   [tools/anydesk-reporter](../tools/anydesk-reporter/README.md), type the code, compare
+   the number and tap **✅ Allow**.
+
+With more than one PC, `/anydesk` opens with one line for each and every message names
+its PC. Your named devices, and the switch for messages about them, count for all.
+
+- **A change arrives within about 20 seconds**, and a sign of life every 5 minutes.
+- **No news since 18:20**: nothing came for 12 minutes. The PC may be asleep, off or
+  without internet. NetSentry then says neither "nobody" nor "off".
+- ⚠️ **Online, but silent**: the PC is online in Tailscale and has sent nothing for 15
+  minutes, so AnyDesk there is not watched. Said once, and once when it reports again.
+- **Happened earlier**: a session from a time without news comes with the next report.
+- When that PC's clock is wrong, times are corrected and its screen says so.
+
+Whoever controls that Windows account can stop the reporter or make it lie. The
+allow-list in AnyDesk protects there too.
+
 ## What it tells you by itself
 
 Every `poll_minutes` (default 5) it looks at the PC — one short ssh call,

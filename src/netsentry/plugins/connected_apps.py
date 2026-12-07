@@ -25,9 +25,16 @@ the read service. Everything in ``<dir>/inbox/`` is treated as untrusted. The
 app's name is only what it calls itself: when the owner chose AI Mission Control
 and it gives another name, the question says so.
 
+Reporters are the opposite role: tools/anydesk-reporter on another PC may tell
+NetSentry about AnyDesk there and sees nothing here. They connect the same way,
+but have a list, a state file and an export file of their own. Which list a
+program gets on is the owner's choice before the code is made; one that asks for
+the other role is refused. The ``anydesk`` plugin reads the reports through
+``reporters()`` and ``report_of()``.
+
 A backup brings old lists back, with apps removed since. Every change therefore
 writes one fresh random revision to the list here and to the exported one; when
-they differ at start-up, all apps are paused until the owner confirms the list.
+they differ at start-up, all on that list are paused until the owner confirms it.
 
 Config keys:
     dir             the folder shared with the read service; without it the
@@ -52,17 +59,19 @@ from typing import Any, Callable
 
 from .. import __version__
 from ..core import app_link, hostinfo, notify, ui
-from ..core.app_link import AppUsage, PairRequest, Tailnet, Usage
+from ..core.app_link import REPORTER, VIEWER, AppUsage, PairRequest, Reporter, Tailnet, Usage
 from ..core.jsonstore import read_json, write_json
 from ..core.plugin import Card, HealthCheck, Integration, IntegrationOffer, Plugin
 from .read_access import Redactor, _home, gather_secrets
 
 ICON = "🔗"
+AD_ICON = "🪟"
 AMC = "AI Mission Control"      # offered by name; "" is any app
 CHECK_SERVICE = "Connected apps: read service"
 CHECK_EXPORT = "Connected apps: files for the read service"
 DEFAULT_CARDS = ("health", "findings")
 MAX_APPS = 20
+MAX_REPORTERS = 10
 CODE_S = 600
 ANSWER_S = 300                  # the owner has this long for Allow, even at the code's end
 LATE_S = 5                      # a request made in the code's last second still counts
@@ -74,6 +83,7 @@ SEEN_WRITE_S = 3600             # "last used" goes to disk this often, not every
 
 _NOT_WRITTEN = ("The file for the read service could not be written, so everything is as it "
                 "was. Details are in the log.")
+_SEES_NOTHING = "It can see nothing here."
 _GONE = f"{ui.CANCELLED} That connection is no longer open. Nothing was connected."
 
 
@@ -87,11 +97,12 @@ class App:
     cards: tuple[str, ...]
     created: float
     paused: bool = False
+    role: str = VIEWER                          # decided by the list it is on
 
 
 @dataclass(frozen=True)
 class AppList:
-    """The master list. ``unconfirmed``: every app is paused until the owner has
+    """One master list: the apps, or the reporters. ``unconfirmed``: every app is paused until the owner has
     looked at a list that may come from a backup; ``asked``: he has been told."""
     revision: str = ""
     apps: tuple[App, ...] = ()
@@ -104,6 +115,7 @@ class Draft:
     """The ticks before there is a code."""
     cards: set[str]
     wanted: str = ""                            # AMC, or "" for any app
+    role: str = VIEWER
 
 
 @dataclass
@@ -118,6 +130,7 @@ class Pairing:
     message_id: int
     here: str                                   # this machine's Tailscale name
     wanted: str = ""                            # what the owner chose to connect
+    role: str = VIEWER                          # and as what
     wrong: int = 0
     request: PairRequest | None = None
     machine: str = ""
@@ -138,12 +151,13 @@ class ConnectedAppsPlugin(Plugin):
         self._port = int(self.cfg.get("port", 8790))
         self._every = max(10, int(self.cfg.get("export_seconds", 60)))
         self._unused_s = max(1, int(self.cfg.get("unused_days", 90))) * DAY_S
-        self._file = Path(self.ctx.state_dir) / "apps.json"
+        self._files = {VIEWER: "apps.json", REPORTER: "reporters.json"}     # state and export
         self._seen_file = Path(self.ctx.state_dir) / "seen.json"
         self._lock = threading.RLock()
         self._tick_lock = threading.Lock()
         self._stop = threading.Event()
         self._list = AppList()
+        self._reporters = AppList()
         self._seen: dict[str, dict[str, Any]] = {}
         self._seen_written = 0.0
         self._catalog: dict[str, str] = {}          # card id → title, from the last look
@@ -153,6 +167,7 @@ class ConnectedAppsPlugin(Plugin):
         self._done: list[tuple[float, PairRequest, str]] = []
         self._fault = ""
         self._usage_fault = ""
+        self._report_faults: dict[str, str] = {}
         # Injectable for tests.
         self._now: Callable[[], float] = time.time
         self._tailscale: Callable[[], Any] = hostinfo.tailscale_status
@@ -161,7 +176,10 @@ class ConnectedAppsPlugin(Plugin):
             return
         self._seen = {k: v for k, v in read_json(self._seen_file, {}).items()
                       if isinstance(v, dict)}
-        self._open_list()
+        for role in self._files:
+            self._open_list(role)
+        with self._lock:
+            self._write_pairing()
         if self.ctx.scheduler is not None:          # a running service, not a test
             self._spawn(self._loop)
 
@@ -183,60 +201,107 @@ class ConnectedAppsPlugin(Plugin):
 
     # ─── the list of apps ────────────────────────────────────────
 
-    def _open_list(self) -> None:
-        """Load the master list and compare it with what the service was last given."""
-        loaded = _list_from(read_json(self._file, {}))
-        exported = self._exported_revision()
+    def _get(self, role: str) -> AppList:
+        return self._reporters if role == REPORTER else self._list
+
+    def _set(self, role: str, new: AppList) -> None:
+        if role == REPORTER:
+            self._reporters = new
+        else:
+            self._list = new
+
+    def _everyone(self) -> tuple[App, ...]:
+        return (*self._list.apps, *self._reporters.apps)
+
+    def _open_list(self, role: str) -> None:
+        """Load a master list and compare it with what the service was last given."""
+        loaded = _list_from(read_json(Path(self.ctx.state_dir) / self._files[role], {}), role)
+        exported = self._exported_revision(role)
         with self._lock:
-            self._list = loaded
+            self._set(role, loaded)
             if exported != loaded.revision or not exported:
                 if loaded.apps:
-                    self.log.warning("connected_apps: the list differs from the exported one; "
-                                     "all apps are paused until the owner confirms it")
-                    self._list = replace(loaded, unconfirmed=True, asked=False)
-                self._commit(self._list)
-            self._write_pairing()
+                    self.log.warning("connected_apps: the list in %s differs from the exported "
+                                     "one; all on it are paused until the owner confirms it",
+                                     self._files[role])
+                    loaded = replace(loaded, unconfirmed=True, asked=False)
+                    self._set(role, loaded)
+                self._commit(loaded, role)
 
-    def _exported_revision(self) -> str:
+    def _exported_revision(self, role: str) -> str:
         try:
-            data = app_link.read_untrusted(self._export("apps.json")) or {}
+            data = app_link.read_untrusted(self._export(self._files[role])) or {}
         except (OSError, ValueError):
             return ""
         revision = data.get("Revision")
         return revision if app_link.matches(app_link.HEX32, revision) else ""
 
-    def _commit(self, new: AppList) -> bool:
+    def _commit(self, new: AppList, role: str = VIEWER) -> bool:
         """Make ``new`` the list, under a fresh revision. The export goes first:
         it is what decides who gets an answer, so when it cannot be written
         nothing has changed. False = not changed."""
         with self._lock:
             new = replace(new, revision=secrets.token_hex(16))
-            if not self._write("apps.json", {
-                    "Schema": app_link.APPS_SCHEMA, "Revision": new.revision,
-                    "Apps": [{"Id": a.id, "Name": a.name, "StableID": a.stable_id,
-                              "TokenHash": a.token_hash, "Cards": list(a.cards),
-                              "Paused": a.paused or new.unconfirmed} for a in new.apps]}):
+            if not self._write(self._files[role], _export_of(new, role)):
                 return False
-            self._list = new
+            self._set(role, new)
             try:
-                write_json(self._file, asdict(new), mode=0o600)
+                write_json(Path(self.ctx.state_dir) / self._files[role], asdict(new), mode=0o600)
             except OSError:
                 # The next start finds two revisions and asks the owner: safe.
-                self.log.exception("connected_apps: could not save the list of apps")
+                self.log.exception("connected_apps: could not save %s", self._files[role])
             return True
 
     def _app(self, app_id: str) -> App | None:
-        return next((a for a in self._list.apps if a.id == app_id), None)
+        return next((a for a in self._everyone() if a.id == app_id), None)
 
-    def _change(self, app_id: str, **changes: Any) -> bool:
+    def _change(self, app: App, **changes: Any) -> bool:
         with self._lock:
-            return self._commit(replace(self._list, apps=tuple(
-                replace(a, **changes) if a.id == app_id else a for a in self._list.apps)))
+            current = self._get(app.role)
+            return self._commit(replace(current, apps=tuple(
+                replace(a, **changes) if a.id == app.id else a for a in current.apps)), app.role)
 
     def _tag(self) -> str:
-        """A checksum of the list as shown, for buttons that act on all of it."""
-        shown = [(a.id, a.cards) for a in self._list.apps]
+        """A checksum of the lists as shown, for buttons that act on all of it."""
+        shown = [(a.id, a.cards) for a in self._everyone()]
         return f"{zlib.crc32(repr(shown).encode('utf-8')):08x}"
+
+    def _unconfirmed(self) -> bool:
+        return self._list.unconfirmed or self._reporters.unconfirmed
+
+    # ─── for the anydesk plugin ──────────────────────────────────
+
+    def reporters(self) -> list[Reporter]:
+        """The PCs that may report; [] when this plugin is not set up."""
+        with self._lock:
+            return [Reporter(a.id, a.stable_id, a.machine, a.created, self._is_paused(a))
+                    for a in self._reporters.apps]
+
+    def report_of(self, reporter_id: str) -> tuple[float, dict[str, Any]] | None:
+        """The last report as the service left it (untrusted) and when it came; None
+        when there is none that can be read."""
+        if self._dir is None or not app_link.matches(app_link.APP_ID, reporter_id):
+            return None
+        fault, found = "", None
+        try:
+            data = app_link.read_untrusted(self._inbox(f"anydesk-{reporter_id}.json"))
+            found = None if data is None else app_link.parse_report(data, self._now())
+        except (OSError, ValueError) as exc:
+            fault = type(exc).__name__          # its text could hold part of the report
+        if fault and self._report_faults.get(reporter_id) != fault:     # once, not every look
+            self.log.warning("connected_apps: the report of %s is not usable (%s)",
+                             reporter_id, fault)
+        self._report_faults[reporter_id] = fault
+        return found
+
+    def service_answers(self) -> bool:
+        """The read service shows signs of life, so reports can arrive."""
+        return self._dir is not None and not self._silent(self._usage())
+
+    def machine_online(self, stable_id: str) -> bool | None:
+        """What Tailscale on this host says; None when it says nothing."""
+        tailnet = self._tailnet()
+        return None if tailnet is None else stable_id in tailnet.online
 
     # ─── files ───────────────────────────────────────────────────
 
@@ -288,8 +353,10 @@ class ConnectedAppsPlugin(Plugin):
     def _export_all(self) -> None:
         ok = self._write("cards.json", self.build_cards())
         with self._lock:
-            if self._exported_revision() != self._list.revision or not self._list.revision:
-                ok = self._commit(self._list) and ok
+            for role in self._files:
+                current = self._get(role)
+                if self._exported_revision(role) != current.revision or not current.revision:
+                    ok = self._commit(current, role) and ok
             if self._pairing is None and not self._export("pairing.json").exists():
                 ok = self._write_pairing() and ok
         if ok:
@@ -344,8 +411,7 @@ class ConnectedAppsPlugin(Plugin):
 
     def _ask_after_restore(self) -> None:
         with self._lock:
-            current = self._list
-            if not current.unconfirmed or current.asked:
+            if not any(x.unconfirmed and not x.asked for x in (self._list, self._reporters)):
                 return
             text = ui.lines(
                 ui.b(ui.header(ui.ATTENTION, "Connected apps", "paused, please check")),
@@ -355,8 +421,9 @@ class ConnectedAppsPlugin(Plugin):
             rows = self._confirm_list_rows()
         if self.notifier.notify(notify.ATTENTION, text, buttons=rows, html=True):
             with self._lock:
-                if self._list.unconfirmed:
-                    self._commit(replace(self._list, asked=True))
+                for role in self._files:
+                    if self._get(role).unconfirmed:
+                        self._commit(replace(self._get(role), asked=True), role)
 
     def _confirm_list_rows(self) -> list:
         return [[ui.button("✅ Keep this list", self._cb("ok", self._tag()))],
@@ -368,9 +435,9 @@ class ConnectedAppsPlugin(Plugin):
         notices = []
         with self._lock:
             before = {k: dict(v) for k, v in self._seen.items()}
-            known = {a.id for a in self._list.apps}
+            known = {a.id for a in self._everyone()}
             self._seen = {k: v for k, v in self._seen.items() if k in known}
-            for app in self._list.apps:
+            for app in self._everyone():
                 seen = self._seen.setdefault(app.id, {})
                 use = usage.apps.get(app.id, AppUsage()) if usage else AppUsage()
                 if use.last_used and use.last_used > _moment(seen.get("last_used")):
@@ -409,6 +476,11 @@ class ConnectedAppsPlugin(Plugin):
                 f"{other or 'Another of your machines'} sent the token that belongs to "
                 f"{app.name} on {app.machine}. It was refused and got nothing.",
                 "If you did not copy it there yourself, remove the app and connect it again.")
+        elif app.role == REPORTER:
+            text = ui.lines(
+                ui.b(ui.header(ui.ATTENTION, app.name, f"no report for {detail}")),
+                f"{app.name} on {app.machine} may still report. Remove it if you no longer use "
+                "AnyDesk or that PC.")
         else:
             text = ui.lines(
                 ui.b(ui.header(ui.ATTENTION, app.name, f"not used for {detail}")),
@@ -444,14 +516,19 @@ class ConnectedAppsPlugin(Plugin):
             return ""
         with self._lock:
             n, paused = len(self._list.apps), sum(self._is_paused(a) for a in self._list.apps)
-        if not n:
-            return f"{ICON} Connected apps: none"
-        return f"{ICON} Connected apps: {n}, may only read" + (f" ({paused} paused)" if paused else "")
+            told, quiet = len(self._reporters.apps), sum(map(self._is_paused, self._reporters.apps))
+        line = f"{ICON} Connected apps: {n}, may only read" if n else f"{ICON} Connected apps: none"
+        line += f" ({paused} paused)" if paused else ""
+        if told:
+            line += (f" · {ui.plural(told, 'AnyDesk reporter')}, may only report"
+                     + (f" ({quiet} paused)" if quiet else ""))
+        return line
 
     # ─── /integrations ───────────────────────────────────────────
 
     def integrations(self) -> list[Integration]:
-        """Each app; before them the list itself while it needs the owner."""
+        """Each app; before them the list itself while it needs the owner. A reporter
+        is the anydesk plugin's entry, and only here while that plugin is off."""
         if self._dir is None:
             return []
         usage = self._usage()
@@ -459,10 +536,10 @@ class ConnectedAppsPlugin(Plugin):
         with self._lock:
             current = self._list
             out = []
-            if current.unconfirmed or silent:
+            if self._unconfirmed() or silent:
                 out.append(Integration(
                     "connected_apps", "Connected apps", ICON, "attention",
-                    "all paused, is the list still right?" if current.unconfirmed
+                    "all paused, is the list still right?" if self._unconfirmed()
                     else "the read service is not running", self._cb("l")))
             for a in current.apps:
                 if self._is_paused(a):
@@ -475,16 +552,29 @@ class ConnectedAppsPlugin(Plugin):
                                             else f"last used {last}")
                 out.append(Integration(a.id, f"{a.name} on {a.machine}", ICON, state, summary,
                                        self._cb("a", a.id)))
+            if not self._anydesk():
+                out += [Integration(a.id, f"AnyDesk on {a.machine}", AD_ICON, "attention",
+                                    "nobody looks at its reports: the anydesk plugin is off",
+                                    self._cb("a", a.id)) for a in self._reporters.apps]
         return out
+
+    def _anydesk(self) -> bool:
+        return ui.plugin_named(self.ctx, "anydesk") is not None
 
     def integration_offers(self) -> list[IntegrationOffer]:
         if self._dir is None:
             return []
-        return [IntegrationOffer(AMC, "🤖", self._again(AMC)),
-                IntegrationOffer("Another app", ICON, self._again(""))]
+        offers = [IntegrationOffer(AMC, "🤖", self._again(AMC)),
+                  IntegrationOffer("Another app", ICON, self._again(""))]
+        if self._anydesk():
+            offers.append(IntegrationOffer("AnyDesk on another PC", AD_ICON,
+                                           self._again("", REPORTER)))
+        return offers
 
-    def _again(self, wanted: str) -> str:
-        """The button that starts connecting ``wanted``."""
+    def _again(self, wanted: str, role: str = VIEWER) -> str:
+        """The button that starts connecting ``wanted``, or a reporter."""
+        if role == REPORTER:
+            return self._cb("n", "ad")
         return self._cb("n", "amc") if wanted else self._cb("n")
 
     def _hub(self) -> Any:
@@ -498,7 +588,7 @@ class ConnectedAppsPlugin(Plugin):
         return usage is None or self._now() - usage.heartbeat > HEARTBEAT_MAX_S
 
     def _is_paused(self, app: App) -> bool:
-        return app.paused or self._list.unconfirmed
+        return app.paused or self._get(app.role).unconfirmed
 
     # ─── Telegram ────────────────────────────────────────────────
 
@@ -516,7 +606,8 @@ class ConnectedAppsPlugin(Plugin):
         # connected_apps:<verb>[:<a>[:<b>]]
         #   l list | L list as a new message | z remove all (asks) | Z:<tag> remove all
         #   ok:<tag> the list after a restore is right
-        #   n[:amc] new (AI Mission Control): pick cards | t:<draft>:<card> tick | g:<draft> get the code
+        #   n[:amc] new (AI Mission Control): pick cards | n:ad new AnyDesk reporter
+        #   t:<draft>:<card> tick | g:<draft> get the code
         #   x:<pairing> cancel | y:<pairing> allow | r:<pairing> refuse
         #   a:<app> one app | A:<app> the same as a new message | c:<app> its cards
         #   k:<app>:<card> tick | p:<app>:<1|0> pause | d:<app> remove (asks) | D:<app> remove
@@ -565,13 +656,13 @@ class ConnectedAppsPlugin(Plugin):
             return self._not_set_up()
         usage = self._usage()
         with self._lock:
-            current = self._list
+            everyone, unconfirmed = self._everyone(), self._unconfirmed()
             apps = self._app_lines(usage)
-            confirm = self._confirm_list_rows()[:1] if current.unconfirmed else []
+            confirm = self._confirm_list_rows()[:1] if unconfirmed else []
         parts: list[Any] = [note, ""] if note else []
         parts += [ui.b(ui.header(ICON, "Connected apps",
-                                 str(len(current.apps)) if current.apps else "none yet")), ui.RULE]
-        if current.unconfirmed:
+                                 str(len(everyone)) if everyone else "none yet")), ui.RULE]
+        if unconfirmed:
             parts += [f"{ui.ATTENTION} All paused: NetSentry seems to have been restored from a "
                       "backup. Check that you still want every app below.", ""]
         parts += apps or ["Programs on your other machines can show NetSentry's cards. They "
@@ -581,9 +672,9 @@ class ConnectedAppsPlugin(Plugin):
                           "answer now."]
         rows = confirm + [[ui.button("➕ Connect an app", self._cb("n"))]]
         rows += [[ui.button(f"{self._icon(a)} {a.name} · {a.machine}"[:60], self._cb("a", a.id))]
-                 for a in current.apps]
+                 for a in everyone]
         last = [ui.refresh_button(self._cb("l"))]
-        if current.apps:
+        if everyone:
             last.insert(0, ui.button("🗑 Remove all…", self._cb("z")))
         return ui.lines(*parts), [*rows, last, ui.integrations_row(self.ctx)]
 
@@ -592,9 +683,13 @@ class ConnectedAppsPlugin(Plugin):
 
     def _app_lines(self, usage: Usage | None) -> list[Any]:
         out = []
-        for a in self._list.apps:
+        for a in self._everyone():
             out.append(ui.concat(self._icon(a), " ", ui.b(a.name), f" on {a.machine}"
                                  + (" — paused" if self._is_paused(a) else "")))
+            if a.role == REPORTER:
+                out += ["   Tells NetSentry about AnyDesk there. Sees nothing.",
+                        f"   Last report: {self._last_used(a, usage)}"]
+                continue
             out.append(f"   Sees: {self._titles(a.cards)}")
             out.append(f"   Last used: {self._last_used(a, usage)}")
         return out
@@ -615,14 +710,13 @@ class ConnectedAppsPlugin(Plugin):
     def _all_tap(self, verb: str, tag: str, chat_id: int, message_id: int,
                  ack: Callable[..., None]) -> None:
         with self._lock:
-            current, now_tag = self._list, self._tag()
+            n, now_tag = len(self._everyone()), self._tag()
             if verb == "z":
-                if not current.apps:
+                if not n:
                     ack("Nothing to remove")
                     screen = self.list_screen()
                 else:
                     ack()
-                    n = len(current.apps)
                     screen = (ui.esc(f"🗑 Remove {'the connected app' if n == 1 else f'all {n} connected apps'}?"
                                      "\nNone of them gets another answer. To use one again you "
                                      "connect it again."),
@@ -633,12 +727,16 @@ class ConnectedAppsPlugin(Plugin):
                 screen = self.list_screen(f"{ui.INFO} The list changed, so nothing was done. "
                                           "Look again.")
             elif verb == "Z":
-                ok = self._commit(AppList())
+                # Both lists are tried, whatever happens to the first.
+                ok = all([self._commit(AppList(), role) for role in self._files])
                 ack("Removed" if ok else "Not removed")
-                screen = self.list_screen(f"🗑 Removed {ui.plural(len(current.apps), 'app')}." if ok
-                                          else self._failed("The apps were NOT removed."))
+                screen = self.list_screen(f"🗑 Removed {ui.plural(n, 'app')}." if ok
+                                          else f"{ui.FAILED} The apps below were NOT removed: the "
+                                               "file for the read service could not be written. "
+                                               "Details are in the log.")
             else:
-                ok = self._commit(replace(current, unconfirmed=False, asked=False))
+                ok = all([self._commit(replace(self._get(role), unconfirmed=False, asked=False), role)
+                          for role in self._files if self._get(role).unconfirmed])
                 ack("Confirmed" if ok else "Not changed")
                 screen = self.list_screen(f"{ui.OK} List confirmed. The apps get answers again."
                                           if ok else self._failed("The apps are still paused."))
@@ -653,19 +751,27 @@ class ConnectedAppsPlugin(Plugin):
     def app_screen(self, app: App, note: str = "") -> tuple[str, list]:
         usage = self._usage()
         use = (usage.apps.get(app.id) if usage else None) or AppUsage()
+        reporter = app.role == REPORTER
+        last = self._last_used(app, usage)
         parts: list[Any] = [note, ""] if note else []
         parts += [ui.b(ui.header(self._icon(app), app.name, f"on {app.machine}")), ui.RULE,
-                  f"Sees: {self._titles(app.cards)}",
-                  f"Last used: {self._last_used(app, usage)}",
-                  f"Last 24 h: {ui.plural(use.day, 'request')}"
+                  *([f"Last report: {last}"] if reporter else
+                    [f"Sees: {self._titles(app.cards)}", f"Last used: {last}"]),
+                  f"Last 24 h: {ui.plural(use.day, 'report' if reporter else 'request')}"
                   + (f" · refused so far: {use.refused}" if use.refused else ""),
                   f"Connected {ui.fmt_day(datetime.fromtimestamp(app.created))}",
+                  f"It may tell NetSentry about AnyDesk on {app.machine}. {_SEES_NOTHING} NetSentry "
+                  "cannot give it commands." if reporter else
                   "It can only look at these cards. It cannot change anything."]
-        if self._list.unconfirmed:
+        if self._get(app.role).unconfirmed:
             parts.append(f"{ui.ATTENTION} Paused until you confirm the list.")
         elif app.paused:
-            parts.append("⏸ Paused: it gets no answers.")
-        rows = [[ui.button("✏️ Change cards", self._cb("c", app.id))],
+            parts.append("⏸ Paused: its reports are refused, so AnyDesk there is not watched."
+                         if reporter else "⏸ Paused: it gets no answers.")
+        first = [ui.button("✏️ Change cards", self._cb("c", app.id))]
+        if reporter:
+            first = [ui.button(f"{AD_ICON} AnyDesk", "anydesk:l")] if self._anydesk() else []
+        rows = [*([first] if first else []),
                 [ui.button("▶ Resume", self._cb("p", app.id, "0")) if app.paused
                  else ui.button("⏸ Pause", self._cb("p", app.id, "1")),
                  ui.button("🗑 Remove…", self._cb("d", app.id))],
@@ -695,23 +801,29 @@ class ConnectedAppsPlugin(Plugin):
             if app is None:
                 ack("Not on the list any more")
                 screen = self.list_screen()
+            elif app.role == REPORTER and verb in ("c", "k"):
+                ack("It sees no cards")
+                screen = self.app_screen(app)
             elif verb == "k":
                 screen = self._tick_card(app, arg, ack)
             elif verb == "p":
                 paused = arg == "1"
-                ok = self._change(app.id, paused=paused)
+                ok = self._change(app, paused=paused)
                 ack(("Paused" if paused else "Resumed") if ok else "Not changed")
                 screen = self.app_screen(self._app(app.id) or app, "" if ok else self._failed(
                     f"{app.name} was NOT {'paused' if paused else 'resumed'}."))
             elif verb == "d":
                 ack()
-                screen = (ui.esc(f"🗑 Remove {app.name} on {app.machine}?\nIt gets no more "
-                                 "answers. To use it again you connect it again."),
+                end = ("AnyDesk there is then no longer watched." if app.role == REPORTER
+                       else "It gets no more answers.")
+                screen = (ui.esc(f"🗑 Remove {app.name} on {app.machine}?\n{end} To use it again "
+                                 "you connect it again."),
                           ui.confirm_rows("🗑", "remove", self._cb("D", app.id),
                                           self._cb("a", app.id)))
             elif verb == "D":
-                ok = self._commit(replace(self._list, apps=tuple(
-                    x for x in self._list.apps if x.id != app.id)))
+                current = self._get(app.role)
+                ok = self._commit(replace(current, apps=tuple(
+                    x for x in current.apps if x.id != app.id)), app.role)
                 ack("Removed" if ok else "Not removed")
                 screen = self.list_screen(f"🗑 Removed {app.name} on {app.machine}." if ok
                                           else self._failed(f"{app.name} was NOT removed."))
@@ -726,7 +838,7 @@ class ConnectedAppsPlugin(Plugin):
             ack("That card is gone")
             return self._cards_screen(app)
         cards ^= {card_id}
-        ok = self._change(app.id, cards=self._ordered(cards))
+        ok = self._change(app, cards=self._ordered(cards))
         ack("Changed" if ok else "Not changed")
         return self._cards_screen(self._app(app.id) or app,
                                   "" if ok else self._failed("Nothing was changed."))
@@ -740,12 +852,14 @@ class ConnectedAppsPlugin(Plugin):
     def _connect_tap(self, verb: str, draft: str, card_id: str, chat_id: int, message_id: int,
                      ack: Callable[..., None]) -> None:
         with self._lock:
-            problem = self._cannot_connect()
+            known = self._drafts.get(draft)
+            role = known.role if known else REPORTER if verb == "n" and draft == "ad" else VIEWER
+            problem = self._cannot_connect(role)
             if verb == "n" and not problem:
                 self.build_cards()                      # what is there right now
                 wanted = AMC if draft == "amc" else ""
                 draft = secrets.token_hex(4)
-                self._drafts[draft] = Draft(
+                self._drafts[draft] = Draft(set(), role=role) if role == REPORTER else Draft(
                     {c for c in DEFAULT_CARDS if c in self._catalog}, wanted)
                 for old in list(self._drafts)[:-20]:
                     self._drafts.pop(old)
@@ -756,21 +870,24 @@ class ConnectedAppsPlugin(Plugin):
             elif picked is None:
                 ack("Expired, start again")
                 screen = self.list_screen()
-            elif verb == "g" and picked.cards:
+            elif verb == "g" and (picked.cards or picked.role == REPORTER):
                 ack("Opening…")
                 self._drafts.pop(draft)
                 screen = self._open_pairing(picked, chat_id, message_id)
             else:
-                if verb == "t" and card_id in self._catalog:
+                if verb == "t" and card_id in self._catalog and picked.role == VIEWER:
                     picked.cards ^= {card_id}
                 ack("Tick at least one card" if verb == "g" else "")
                 screen = self._pick_screen(draft, picked)
         self._show(chat_id, message_id, *screen)
 
-    def _cannot_connect(self) -> str:
-        if self._list.unconfirmed:
+    def _cannot_connect(self, role: str) -> str:
+        if self._unconfirmed():
             return f"{ui.INFO} Confirm the list first, then connect another app."
-        if len(self._list.apps) >= MAX_APPS:
+        if role == REPORTER and not self._anydesk():
+            return (f"{ui.INFO} Enable the anydesk plugin in config.yaml first: it is what looks "
+                    "at the reports.")
+        if role == VIEWER and len(self._list.apps) >= MAX_APPS:
             return f"{ui.INFO} {MAX_APPS} apps are connected already. Remove one first."
         if self._pairing is not None:
             return (f"{ui.INFO} A connection is open already, until "
@@ -779,6 +896,15 @@ class ConnectedAppsPlugin(Plugin):
 
     def _pick_screen(self, draft: str, picked: Draft) -> tuple[str, list]:
         back = "integrations:a" if self._hub() is not None else self._cb("l")
+        if picked.role == REPORTER:
+            return (ui.lines(
+                ui.b(ui.header("➕", _connect("", REPORTER))), ui.RULE,
+                "A small program on that PC tells NetSentry if AnyDesk is open and who is "
+                f"connected, over Tailscale only. {_SEES_NOTHING} NetSentry cannot switch AnyDesk "
+                "off there.", "",
+                "On that PC, open NetSentry's folder tools/anydesk-reporter, right-click "
+                "install.ps1 and choose “Run with PowerShell”. Its window asks for the code."),
+                [[ui.button("🔑 Get the code", self._cb("g", draft))], ui.nav_row(back)])
         return (ui.lines(ui.b(ui.header("➕", _connect(picked.wanted), "what may it see?")), ui.RULE,
                          "Tick the cards, then get the code. Any program you run on that "
                          "machine could use the connection, so tick only what all of them "
@@ -795,7 +921,8 @@ class ConnectedAppsPlugin(Plugin):
         pairing = Pairing(
             id=secrets.token_hex(16), salt=salt.hex(), code_hash=app_link.code_hash(code, salt),
             code=code, cards=self._ordered(picked.cards), expires=self._now() + CODE_S,
-            chat_id=chat_id, message_id=message_id, here=tailnet.name, wanted=picked.wanted)
+            chat_id=chat_id, message_id=message_id, here=tailnet.name, wanted=picked.wanted,
+            role=picked.role)
         self._pairing = pairing
         if not self._write_pairing():
             self._pairing = None
@@ -804,13 +931,17 @@ class ConnectedAppsPlugin(Plugin):
         return self._code_screen(pairing)
 
     def _code_screen(self, p: Pairing) -> tuple[str, list]:
+        reporter = p.role == REPORTER
         return ui.lines(
-            ui.b(ui.header("🔑", _connect(p.wanted), "waiting for it")), ui.RULE,
-            ui.concat(f"In {p.wanted}, connect to NetSentry: choose the machine "
+            ui.b(ui.header("🔑", _connect(p.wanted, p.role), "waiting for it")), ui.RULE,
+            ui.concat("In the window of install.ps1 on that PC, type the machine " if reporter
+                      else f"In {p.wanted}, connect to NetSentry: choose the machine "
                       if p.wanted else "In the app, choose the machine ", ui.code(p.here),
                       f" (port {self._port}) and type this code:"), "",
             ui.code(app_link.shown_code(p.code)), "",
-            f"Good until {_clock(p.expires)}, for one app. It will see: {self._titles(p.cards)}.",
+            f"Good until {_clock(p.expires)}, for one " + (
+                f"PC. {_SEES_NOTHING}" if reporter
+                else f"app. It will see: {self._titles(p.cards)}."),
             f"{ui.ATTENTION} Wrong codes so far: {p.wrong} of {app_link.MAX_WRONG_CODES}."
             if p.wrong else None,
             f"{ui.ATTENTION} An app gave the code, but Tailscale does not say which machine it "
@@ -820,9 +951,16 @@ class ConnectedAppsPlugin(Plugin):
     def _question_screen(self, p: Pairing) -> tuple[str, list]:
         assert p.request is not None
         number = app_link.pairing_number(p.id, p.request.token_hash, p.request.stable_id)
+        if p.role == REPORTER:
+            again = any(a.stable_id == p.request.stable_id for a in self._reporters.apps)
+            what = [ui.concat(ui.b(p.request.app), " may tell NetSentry about AnyDesk on ",
+                              ui.b(p.machine), f". {_SEES_NOTHING}"),
+                    "It replaces the one that reports from that PC now." if again else None]
+        else:
+            what = [ui.concat(ui.b(p.request.app), " on ", ui.b(p.machine), " wants to see: ",
+                              self._titles(p.cards), ".")]
         return ui.lines(
-            ui.concat(ui.b(p.request.app), " on ", ui.b(p.machine), " wants to see: ",
-                      self._titles(p.cards), "."), "",
+            *what, "",
             *([f"{ui.ATTENTION} You chose {p.wanted}, but this app calls itself "
                f"“{p.request.app}”. Refuse it unless you expected that.", ""]
               if p.wanted and not _same_name(p.request.app, p.wanted) else []),
@@ -832,8 +970,9 @@ class ConnectedAppsPlugin(Plugin):
         ), [[ui.button("✅ Allow", self._cb("y", p.id)),
              ui.button("🚫 Refuse", self._cb("r", p.id))]]
 
-    def _ended_screen(self, text: str, wanted: str = "") -> tuple[str, list]:
-        return ui.esc(text), [[ui.button(f"➕ {_connect(wanted)}", self._again(wanted))],
+    def _ended_screen(self, text: str, p: Pairing | None = None) -> tuple[str, list]:
+        again = (p.wanted, p.role) if p is not None else ("", VIEWER)
+        return ui.esc(text), [[ui.button(f"➕ {_connect(*again)}", self._again(*again))],
                               ui.nav_row(self._home())]
 
     def _pairing_tap(self, verb: str, pairing_id: str, chat_id: int, message_id: int,
@@ -852,24 +991,33 @@ class ConnectedAppsPlugin(Plugin):
                 self._close(p, "refused")
                 ack("Refused" if verb == "r" else "Cancelled")
                 screen = self._ended_screen(
-                    f"🚫 Refused {p.request.app} on {p.machine}. It sees nothing."
-                    if verb == "r" and p.request else ui.NOTHING_CHANGED, p.wanted)
+                    f"🚫 Refused {p.request.app} on {p.machine}. "
+                    + ("Nothing changed." if p.role == REPORTER else "It sees nothing.")
+                    if verb == "r" and p.request else ui.NOTHING_CHANGED, p)
         self._show(chat_id, message_id, *screen)
 
     def _allow(self, p: Pairing, ack: Callable[..., None]) -> tuple[str, list]:
         request = p.request
         assert request is not None
-        taken = {a.id for a in self._list.apps}
+        taken = {a.id for a in self._everyone()}
         app_id = next(i for i in iter(lambda: secrets.token_hex(4), "") if i not in taken)
         app = App(app_id, request.app, p.machine, request.stable_id, request.token_hash,
-                  p.cards, self._now())
-        if not self._commit(replace(self._list, apps=(*self._list.apps, app))):
+                  p.cards, self._now(), role=p.role)
+        current = self._get(p.role)
+        kept = tuple(a for a in current.apps        # one reporter per machine
+                     if p.role == VIEWER or a.stable_id != app.stable_id)
+        why = ""
+        if p.role == REPORTER and len(kept) >= MAX_REPORTERS:
+            why = f"{ui.INFO} {MAX_REPORTERS} PCs report already. Remove one first. Nothing changed."
+        elif not self._commit(replace(current, apps=(*kept, app)), p.role):
+            why = self._failed(f"{app.name} was NOT connected.")
+        if why:
             ack("Not connected")
             self._close(p, "refused")
-            return self._ended_screen(self._failed(f"{app.name} was NOT connected."), p.wanted)
+            return self._ended_screen(why, p)
         self._close(p, "allowed")
         ack("Connected")
-        self.log.info("connected_apps: an app was connected (%s)", app.id)
+        self.log.info("connected_apps: a %s was connected (%s)", app.role, app.id)
         return self.app_screen(app, f"{ui.OK} {app.name} on {app.machine} is connected.")
 
     # ─── while a pairing is open ─────────────────────────────────
@@ -880,7 +1028,7 @@ class ConnectedAppsPlugin(Plugin):
         return self._write("pairing.json", {
             "Schema": app_link.PAIRING_SCHEMA,
             "Open": None if p is None else {"Id": p.id, "Salt": p.salt, "CodeHash": p.code_hash,
-                                            "Expires": p.expires},
+                                            "Expires": p.expires, "Role": p.role},
             "Done": [{"TokenHash": r.token_hash, "StableID": r.stable_id, "Result": result}
                      for _, r, result in self._done]})
 
@@ -918,8 +1066,7 @@ class ConnectedAppsPlugin(Plugin):
             now = self._now()
             if isinstance(found, str):
                 self._close(p, "refused")
-                screen = self._ended_screen(f"{ui.FAILED} {found} Nothing was connected.",
-                                            p.wanted)
+                screen = self._ended_screen(f"{ui.FAILED} {found} Nothing was connected.", p)
             elif found is not None:
                 p.request, p.machine = found
                 p.expires = max(p.expires, now + ANSWER_S)
@@ -929,7 +1076,7 @@ class ConnectedAppsPlugin(Plugin):
                 self._close(p, "expired")
                 screen = self._ended_screen(f"{ui.CANCELLED} " + (
                     f"No answer in time for {p.request.app} on {p.machine}." if p.request
-                    else "The code has ended.") + " Nothing was connected.", p.wanted)
+                    else "The code has ended.") + " Nothing was connected.", p)
             elif usage is not None and usage.pairing_id == p.id and usage.wrong_codes > p.wrong:
                 p.wrong = min(usage.wrong_codes, app_link.MAX_WRONG_CODES)
                 screen = self._code_screen(p)
@@ -937,7 +1084,7 @@ class ConnectedAppsPlugin(Plugin):
                     self._close(p, "refused")
                     screen = self._ended_screen(
                         f"{ui.ATTENTION} {p.wrong} wrong codes, so this code no longer works. "
-                        "Nothing was connected.", p.wanted)
+                        "Nothing was connected.", p)
             elif p.no_tailscale and not knew:
                 screen = self._code_screen(p)
             still_open = self._pairing is p
@@ -959,8 +1106,13 @@ class ConnectedAppsPlugin(Plugin):
             return "The app's request was not valid."
         if request is None:
             return None
+        if request.role != p.role:
+            return ("That program wants to report about AnyDesk, not to see cards."
+                    if request.role == REPORTER else
+                    "That program wants to see cards, not to report about AnyDesk. If it was the "
+                    "reporter, update the read service: run deploy/install-read-service.sh again.")
         name = Redactor().clean(request.app, app_link.APP_NAME_MAX)
-        if not name or any(a.token_hash == request.token_hash for a in self._list.apps):
+        if not name or any(a.token_hash == request.token_hash for a in self._everyone()):
             return "The app's request was not valid."
         tailnet = self._tailnet()
         if tailnet is None:
@@ -980,14 +1132,26 @@ class ConnectedAppsPlugin(Plugin):
             return None
 
 
-def _list_from(data: dict[str, Any]) -> AppList:
+def _export_of(new: AppList, role: str) -> dict[str, Any]:
+    """The list as the read service gets it; about a reporter only what it has to check."""
+    rows = [{"Id": a.id, "StableID": a.stable_id, "TokenHash": a.token_hash,
+             "Paused": a.paused or new.unconfirmed} for a in new.apps]
+    if role == REPORTER:
+        return {"Schema": app_link.REPORTERS_SCHEMA, "Revision": new.revision, "Reporters": rows}
+    return {"Schema": app_link.APPS_SCHEMA, "Revision": new.revision,
+            "Apps": [{**row, "Name": a.name, "Cards": list(a.cards)}
+                     for row, a in zip(rows, new.apps)]}
+
+
+def _list_from(data: dict[str, Any], role: str) -> AppList:
     """The stored master list. An entry that is not right is left out, and the
     empty revision then makes the owner confirm the rest."""
     apps, whole = [], True
     for a in data.get("apps") or []:
         try:
             app = App(str(a["id"]), str(a["name"]), str(a["machine"]), a["stable_id"],
-                      a["token_hash"], tuple(a["cards"]), float(a["created"]), a["paused"] is True)
+                      a["token_hash"], tuple(a["cards"]), float(a["created"]), a["paused"] is True,
+                      role)
             good = (app_link.matches(app_link.APP_ID, app.id)
                     and app_link.matches(app_link.STABLE_ID, app.stable_id)
                     and app_link.matches(app_link.HEX64, app.token_hash)
@@ -1011,8 +1175,8 @@ def _moment(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
-def _connect(wanted: str) -> str:
-    return f"Connect {wanted or 'an app'}"
+def _connect(wanted: str, role: str = VIEWER) -> str:
+    return "Connect AnyDesk on another PC" if role == REPORTER else f"Connect {wanted or 'an app'}"
 
 
 def _same_name(name: str, wanted: str) -> bool:

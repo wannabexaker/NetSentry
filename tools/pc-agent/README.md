@@ -73,6 +73,10 @@ is. The answer (times in UTC, `null` = not known):
 The task is called `NetSentry AnyDesk on` and runs `sc.exe start AnyDesk` as SYSTEM.
 These actions need a login with administrator rights.
 
+[tools/anydesk-reporter](../anydesk-reporter/README.md) uses an unmodified copy of this
+script on PCs NetSentry has no key for. It only calls the functions that read, for its
+own account and without administrator rights.
+
 The same key may open exactly one local forward, to `127.0.0.1:1234` on the PC
 (LM Studio's OpenAI-compatible server), so NetSentry can use the model.
 

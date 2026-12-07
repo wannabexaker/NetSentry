@@ -228,6 +228,7 @@ $AdConfMax = 1MB
 $AdLineMax = 2000             # characters; a longer line is not one of AnyDesk's
 $AdEventsMax = 600            # the newest ones; a flooded log must not keep the agent busy
 $AdRecent = 20
+$AdPortable = $false          # tools/anydesk-reporter, on a PC without the service, sets it
 $AdPairSeconds = 120          # a request and the session it became
 $AdInv = [Globalization.CultureInfo]::InvariantCulture
 $AdUtc = [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
@@ -404,6 +405,7 @@ function Get-AdRole([string]$commandLine) {
     if ($rest -match '(^|\s)--backend(\s|=|$)') { return 'backend' }
     $rest = ($rest -replace '^("[^"]*"|.*?\.exe(?=\s|$)|\S+)', '').Trim()
     if ($rest -eq '' -or $rest -match '^--(service|control)$') { return 'quiet' }
+    if ($AdPortable -and $rest -match '^--local-(service|control)$') { return 'quiet' }
     return 'other'
 }
 
@@ -413,7 +415,7 @@ function Get-AdProcesses {
         if (-not $p) { continue }
         $started = $null
         if ($p.CreationDate) { $started = ([DateTime]$p.CreationDate).ToUniversalTime() }
-        [pscustomobject]@{ Id = [long]$p.ProcessId; Started = $started; Role = (Get-AdRole ([string]$p.CommandLine)) }
+        [pscustomobject]@{ Id = [long]$p.ProcessId; Started = $started; Role = (Get-AdRole ([string]$p.CommandLine)); Path = [string]$p.ExecutablePath }
     }
 }
 
@@ -572,6 +574,18 @@ function Get-AdProgram([string]$commandLine) {
         $sig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction Stop
         $r.SignerOk = [bool]("$($sig.Status)" -eq 'Valid' -and $sig.SignerCertificate.Subject -cmatch '(^|, )O="?AnyDesk Software GmbH"?(,|$)')
     } catch { }
+    return $r
+}
+
+# The same for a portable AnyDesk, from the programs that run now. One that is not signed by
+# AnyDesk is enough for "no". Closed, or not readable: not known.
+function Get-AdRunningProgram($processes) {
+    $r = @{ Version = $null; SignerOk = $null }
+    foreach ($path in @($processes | ForEach-Object { $_.Path } | Where-Object { $_ } | Select-Object -Unique -First 4)) {
+        $one = Get-AdProgram "`"$path`""
+        if (-not $r.Version) { $r.Version = $one.Version }
+        if ($null -eq $r.SignerOk -or $one.SignerOk -eq $false) { $r.SignerOk = $one.SignerOk }
+    }
     return $r
 }
 
@@ -737,7 +751,8 @@ function Get-AdStatus {
     if ($null -ne $processes) { $recent = @($sessions | Where-Object { -not $_.Open } | Select-Object -First $AdRecent) }
     Set-AdAuth (@($active | Where-Object { $_ }) + $recent) $rows
 
-    $program = Get-AdProgram ([string]$(if ($svc) { $svc.PathName }))
+    if ($AdPortable -and -not $svc) { $program = Get-AdRunningProgram $processes }
+    else { $program = Get-AdProgram ([string]$(if ($svc) { $svc.PathName })) }
     $status = [ordered]@{
         schema = 'netsentry.anydesk/1'; time = (Format-AdTime ([DateTime]::UtcNow))
         install = $install; version = $program.Version; signer_ok = $program.SignerOk
@@ -768,8 +783,8 @@ function Invoke-AnyDesk([string]$word) {
     return $r
 }
 
-# The tests load the functions above without running anything. A caller cannot set a
-# PowerShell variable: only SSH_ORIGINAL_COMMAND reaches this script.
+# The tests and tools/anydesk-reporter load the functions above without running anything.
+# A caller cannot set a PowerShell variable: only SSH_ORIGINAL_COMMAND reaches this script.
 if ((Get-Variable -Name NetSentryLoadOnly -ValueOnly -ErrorAction SilentlyContinue) -eq $true) { return }
 $action = ("$env:SSH_ORIGINAL_COMMAND").Trim()
 $SharePage = $null

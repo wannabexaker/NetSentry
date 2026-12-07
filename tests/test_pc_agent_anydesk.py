@@ -237,6 +237,34 @@ def test_a_live_backend_without_a_readable_start_is_never_nobody(box: Box) -> No
 
 
 @windows
+def test_a_portable_copys_processes_only_count_as_quiet_for_the_reporter(box: Box) -> None:
+    box.trace(UP)
+    portable = ("Proc 51 '--local-service' '2026-12-07T12:00:00Z'",
+                "Proc 52 '--local-control' '2026-12-07T12:00:00Z'")
+    here = box.status(*portable)
+    assert here["active"] is None and here["unexplained"] == "other"       # as it always was
+    there = box.status(*portable, setup="$AdPortable = $true")
+    assert there["active"] == [] and there["unexplained"] is None
+    unread = box.status(*portable, setup="$AdPortable = $true; $World.Procs += [pscustomobject]@{ "
+                                         "ProcessId = 53; CommandLine = $null; CreationDate = $null }")
+    assert unread["active"] is None and unread["unexplained"] == "other"
+
+
+@windows
+def test_version_and_signer_of_a_portable_copy_come_from_what_runs(box: Box) -> None:
+    box.trace(UP)
+    setup = ("$AdPortable = $true; $World.Service = ''; $n = 0\n"
+             "$World.Procs = @('C:\\a\\AnyDesk.exe', 'C:\\b\\AnyDesk.exe', $null | ForEach-Object { $n++; "
+             "[pscustomobject]@{ ProcessId = $n; CommandLine = 'AnyDesk.exe'; ExecutablePath = $_ } })\n"
+             "function Get-AdProgram($c) { @{ Version = '9.8.2'; SignerOk = ($c -notmatch 'BAD') } }\n")
+    good = box.status(setup=setup)
+    assert (good["install"], good["version"], good["signer_ok"]) == ("portable", "9.8.2", True)
+    assert box.status(setup=setup.replace("BAD", "b.AnyDesk"))["signer_ok"] is False
+    closed = box.status(setup=setup + "$World.Procs = @()")
+    assert closed["version"] is None and closed["signer_ok"] is None and closed["running"] is False
+
+
+@windows
 def test_ends_without_a_start_and_one_acceptance_with_two_backends(box: Box) -> None:
     box.trace(
         UP, stopped("09:00:00.000", 40), stopped("09:00:05.000", 41),       # attempts only

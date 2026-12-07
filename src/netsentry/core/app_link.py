@@ -2,8 +2,9 @@
 The files NetSentry and its read service share, and the rules for them.
 
 The read service (tools/read-service) runs apart from NetSentry under its own
-user. NetSentry writes ``export/`` (cards, the list of apps, the open pairing)
-and reads ``inbox/`` (use and refusals, the one pairing request). Whatever comes
+user. NetSentry writes ``export/`` (cards, the list of apps, the list of
+reporters, the open pairing) and reads ``inbox/`` (use and refusals, the one
+pairing request, the last report of each reporter). Whatever comes
 from ``inbox/`` is untrusted: plain files only, limited in size, every field
 checked, anything unexpected refuses the whole file.
 
@@ -32,6 +33,12 @@ APPS_SCHEMA = "netsentry.apps/1"
 PAIRING_SCHEMA = "netsentry.pairing/1"
 USAGE_SCHEMA = "netsentry.usage/1"
 REQUEST_SCHEMA = "netsentry.pair-request/1"
+REPORTERS_SCHEMA = "netsentry.reporters/1"
+REPORT_SCHEMA = "netsentry.anydesk-report/1"
+
+# A viewer may read the cards the owner ticked; a reporter may tell NetSentry about
+# AnyDesk on its machine and sees nothing. Two lists, never one token on both.
+VIEWER, REPORTER = "viewer", "reporter"
 
 MAX_CARDS = 24
 MAX_LINES = 20
@@ -224,6 +231,7 @@ class PairRequest:
     app: str
     token_hash: str = field(repr=False)
     stable_id: str
+    role: str = VIEWER                          # what the program asked for
 
 
 def parse_request(data: dict[str, Any], pairing_id: str) -> PairRequest | None:
@@ -234,8 +242,28 @@ def parse_request(data: dict[str, Any], pairing_id: str) -> PairRequest | None:
     app = data.get("App")
     _need(data.get("Schema") == REQUEST_SCHEMA and isinstance(app, str)
           and 0 < len(app) <= APP_NAME_MAX and app.isprintable()
-          and matches(HEX64, data.get("TokenHash")) and matches(STABLE_ID, data.get("StableID")))
-    return PairRequest(app, data["TokenHash"], data["StableID"])
+          and matches(HEX64, data.get("TokenHash")) and matches(STABLE_ID, data.get("StableID"))
+          and data.get("Role", VIEWER) in (VIEWER, REPORTER))   # a service before 0.49.0: none
+    return PairRequest(app, data["TokenHash"], data["StableID"], data.get("Role", VIEWER))
+
+
+@dataclass(frozen=True)
+class Reporter:
+    """A PC whose reporter the owner connected, for the plugin that shows its reports."""
+    id: str
+    stable_id: str                              # the machine: stays when it is connected again
+    machine: str                                # its name in Tailscale
+    created: float
+    paused: bool
+
+
+def parse_report(data: dict[str, Any], now: float) -> tuple[float, dict[str, Any]]:
+    """When the service took the report, by this host's clock, and the report itself,
+    still untrusted. ValueError: not a report, or from the future."""
+    received, report = _time(data.get("Received"), now), data.get("Report")
+    if data.get("Schema") != REPORT_SCHEMA or received is None or not isinstance(report, dict):
+        raise ValueError("unexpected content")
+    return received, report
 
 
 @dataclass(frozen=True)
@@ -295,6 +323,7 @@ class Tailnet:
     """This machine's name, and the other machines of the same Tailscale user."""
     name: str
     peers: dict[str, str]                       # StableID → name
+    online: frozenset[str] = frozenset()        # StableIDs Tailscale shows as online
 
 
 def parse_tailnet(status: Any) -> Tailnet | None:
@@ -308,7 +337,7 @@ def parse_tailnet(status: Any) -> Tailnet | None:
     user = me.get("UserID")
     if not name or not tailnet or type(user) is not int or user == 0:
         return None
-    peers = {}
+    peers, online = {}, set()
     for peer in (status.get("Peer") or {}).values():
         if not isinstance(peer, dict) or not matches(STABLE_ID, peer.get("ID")):
             continue
@@ -316,7 +345,9 @@ def parse_tailnet(status: Any) -> Tailnet | None:
         if label and its_tailnet == tailnet and type(peer.get("UserID")) is int \
                 and peer["UserID"] == user and not peer.get("Tags") and not peer.get("ShareeNode"):
             peers[peer["ID"]] = label
-    return Tailnet(name, peers)
+            if peer.get("Online") is True:
+                online.add(peer["ID"])
+    return Tailnet(name, peers, frozenset(online))
 
 
 def _split_dns(dns_name: Any) -> tuple[str, str]:
