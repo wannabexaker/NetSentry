@@ -26,7 +26,8 @@ NetSentry.
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
 
-3. Type the machine's name and the code as Telegram shows them.
+3. Type the code. The window finds NetSentry's machine by itself; if it cannot, it asks
+   for the name that Telegram shows.
 4. The window and Telegram now show a number. Tap **Allow** if it is the same.
 
 Nothing is written on this PC before you tap Allow. `/anydesk` shows the PC within a
@@ -46,7 +47,7 @@ administrators only:
 
 | File | What it is |
 |---|---|
-| `reporter.ps1`, `pc-agent.ps1`, `uninstall.ps1` | The program. [`pc-agent.ps1`](../pc-agent/README.md#anydesk) is the unmodified script that reads AnyDesk's files; here only its reading part is used |
+| `reporter.ps1`, `pc-agent.ps1`, `uninstall.ps1`, `window.ps1` | The program. [`pc-agent.ps1`](../pc-agent/README.md#anydesk) is the unmodified script that reads AnyDesk's files; here only its reading part is used |
 | `connection.dat` | Address, port and token, encrypted by Windows for your account |
 | `anydesk.key` | Key of the settings' fingerprint; never sent |
 | `reporter.log` | What happened, without ids, names, addresses or tokens; 64 KB, one older copy |

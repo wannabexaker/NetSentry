@@ -21,10 +21,33 @@ function Invoke-Uninstall {
 
 if ($UnLoad -eq $true) { return }                            # the tests
 
-Add-Type -AssemblyName System.Windows.Forms
-$title = 'NetSentry: AnyDesk reporter'
-$sure = [Windows.Forms.MessageBox]::Show('Remove the AnyDesk reporter from this PC? NetSentry then no longer knows if someone is connected here through AnyDesk.', $title, 'OKCancel')
-if ("$sure" -ne 'OK') { Write-Host 'Cancelled. Nothing was changed.'; return }
-try { $said = Invoke-Uninstall } catch { $said = "It did not finish: $($_.Exception.Message)" }
-Write-Host $said
-[void][Windows.Forms.MessageBox]::Show($said, $title)
+. (Join-Path $PSScriptRoot 'window.ps1')
+$title = 'NetSentry - AnyDesk reporter'
+$Ui = New-WnWindow $title @"
+<StackPanel x:Name="PageAsk">
+  <TextBlock Style="{StaticResource Title}" Text="Stop watching AnyDesk here?"/>
+  <TextBlock Style="{StaticResource Body}" Margin="0,10,0,24" Text="NetSentry will no longer know if someone is connected to this PC. AnyDesk itself is not touched."/>
+  <Button x:Name="Keep" Style="{StaticResource Main}" Content="Keep it" IsDefault="True" IsCancel="True"/>
+  <Button x:Name="Remove" Style="{StaticResource Second}" Content="Remove it from this PC" Margin="0,10,0,0"/>
+</StackPanel>
+<StackPanel x:Name="PageBusy" Visibility="Collapsed">
+  <TextBlock Style="{StaticResource Title}" Text="Removing..." Margin="0,0,0,22"/>
+  <ProgressBar Style="{StaticResource Wait}" Margin="0,0,0,10"/>
+</StackPanel>
+<StackPanel x:Name="PageSaid" Visibility="Collapsed">
+  <TextBlock x:Name="Said" Style="{StaticResource Body}" Foreground="{StaticResource Text}" Margin="0,0,0,24"/>
+  <Button x:Name="Close" Style="{StaticResource Second}" Content="Close"/>
+</StackPanel>
+"@
+$UnSaid = 'Cancelled. Nothing was changed.'
+$Ui.Remove.Add_Click({
+    $Ui.MayClose = $false
+    Show-WnPage $Ui 'PageBusy'
+    try { $script:UnSaid = Invoke-Uninstall } catch { $script:UnSaid = "It did not finish: $($_.Exception.Message)" }
+    $Ui.MayClose = $true
+    $Ui.Said.Text = $script:UnSaid
+    Show-WnPage $Ui 'PageSaid'
+})
+foreach ($b in $Ui.Keep, $Ui.Close) { $b.Add_Click({ $Ui.Form.Close() }) }
+[void]$Ui.Form.ShowDialog()
+Write-Host $UnSaid

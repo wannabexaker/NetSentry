@@ -36,7 +36,7 @@ from test_pc_agent_anydesk import (
 )
 
 TOOL = AGENT.parents[1] / "anydesk-reporter"
-SCRIPTS = ("reporter.ps1", "install.ps1", "uninstall.ps1")
+SCRIPTS = ("reporter.ps1", "install.ps1", "uninstall.ps1", "window.ps1")
 EXE = r"D:\Invented\AnyDesk.exe"
 PAIRING, SALT, CODE = "00112233445566778899aabbccddeeff", bytes(range(16)), "ACDE3467"
 MINE = "0a1b2c3d"
@@ -473,15 +473,15 @@ def test_cancelled_or_refused_leaves_nothing_behind(laptop: Laptop) -> None:
     script = (
         "$ui = New-InWindow\n"
         f"$ui.Machine.Text = '127.0.0.1'; $ui.Port.Text = '{laptop.service.port}'; $ui.Code.Text = 'ACDE3467'\n"
-        "Invoke-InConnect $ui; $r = @($ui.Number.Text, $ui.Text.Text); Invoke-InPoll $ui; $r += $ui.Number.Text\n"
+        "Invoke-InConnect $ui; $r = @($ui.Number.Text, $ui.Where.Text, \"$($ui.PageCompare.Visibility)\"); Invoke-InPoll $ui; $r += $ui.Number.Text\n"
         "$done = @{ TokenHash = (Get-RpTokenHash $ui.Pairing.Token); StableID = '" + IDS[LAPTOP] + "'; Result = 'refused' }\n"
         "$file = @{ Schema = 'netsentry.pairing/1'; Open = $null; Done = @($done) } | ConvertTo-Json -Depth 4\n"
         f"[IO.File]::WriteAllText('{laptop.shared}\\export\\pairing.json', $file)\n"
-        "Invoke-InPoll $ui; $r += $ui.Text.Text; $r += $ui.Connect.Enabled; Out-Json ($r + $World.Calls)")
-    shown, text, again, refused, enabled = laptop.install(script)
+        "Invoke-InPoll $ui; $r += $ui.Text.Text; $r += \"$($ui.PageEnter.Visibility)\"; Out-Json ($r + $World.Calls)")
+    shown, where, page, again, refused, back = laptop.install(script)
     assert re.fullmatch(r"\d{3} \d{3}", shown) and again == shown
-    assert "Found at 127.0.0.1" in text and "tap Allow" in text
-    assert "refused" in refused and "Nothing was installed" in refused and enabled is True
+    assert "at 127.0.0.1" in where and page == "Visible"
+    assert "refused" in refused and "Nothing was installed" in refused and back == "Visible"
     assert list(laptop.local.iterdir()) == []
 
 
@@ -503,7 +503,7 @@ def test_allowed_installs_for_this_account_only(laptop: Laptop) -> None:
     assert out["tight"] is True and out["others"] == ["S-1-5-18", "S-1-5-32-544"]
     assert out["connection"] == CREDENTIAL
     assert out["files"] == ["connection.dat", "pc-agent.ps1", "reporter.ps1", "running.lock",
-                            "uninstall.ps1"]
+                            "uninstall.ps1", "window.ps1"]
     folder = laptop.local / "NetSentry" / "anydesk-reporter"
     assert (folder / "pc-agent.ps1").read_bytes() == AGENT.read_bytes()
     task = out["task"]

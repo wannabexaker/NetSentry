@@ -21,7 +21,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $RpInstalled = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NetSentry\anydesk-reporter'
 $RpFolder = $PSScriptRoot               # install.ps1 and uninstall.ps1 work on $RpInstalled
-$RpFiles = @('reporter.ps1', 'pc-agent.ps1', 'uninstall.ps1')
+$RpFiles = @('reporter.ps1', 'pc-agent.ps1', 'uninstall.ps1', 'window.ps1')
 $RpTask = 'NetSentry AnyDesk reporter'
 $RpLogMax = 64KB
 $RpLookEvery = 10                       # seconds between two glances

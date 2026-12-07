@@ -2,6 +2,14 @@
 
 All notable changes to NetSentry.
 
+## [0.49.1] — 2026-12-07
+
+### Changed
+
+- The AnyDesk reporter's windows look like NetSentry: the dashboard's dark colours and
+  shield, one step at a time, a large code field and number. The window finds
+  NetSentry's machine by itself, so only the code has to be typed.
+
 ## [0.49.0] — 2026-12-07
 
 ### Added
