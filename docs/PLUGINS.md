@@ -464,6 +464,11 @@ want the secrets back too; otherwise re-enter them after a restore.
 | `cron` | string | `30 3 * * 0` | Sunday 03:30 |
 | `keep` | int | `8` | Archives retained |
 | `offsite_weekly` | bool | `false` | Send the keyless copy after each scheduled backup (the button overrides it) |
+| `also` | list | `[]` | `{name, file[, max_age_days]}`: finished backups of other apps to carry along; `/health` warns when one is missing or older than `max_age_days` (default 3) |
+
+`also` files go under `also/` in the archive on this machine and never into the
+Telegram copy. [tools/app-backup](../tools/app-backup/README.md) makes such a
+file for an app like Home Assistant.
 
 Restore: stop the service, extract the archive, copy `config/` over
 `~/.config/netsentry` and `state/` over `~/.local/share/netsentry`, start the

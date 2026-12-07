@@ -2,6 +2,16 @@
 
 All notable changes to NetSentry.
 
+## [0.45.0] — 2026-12-07
+
+### Added
+
+- **The weekly backup can carry other apps on the host** (`self_backup` →
+  `also`), Home Assistant for example. `tools/app-backup` packs the app's
+  settings while it runs and reads the archive back; NetSentry includes it,
+  says so under `/snapshot`, and `/health` warns when it is missing or old. It
+  is never part of the copy sent to Telegram.
+
 ## [0.44.1] — 2026-12-07
 
 ### Fixed

@@ -22,6 +22,10 @@ Two kinds of archive, for two different accidents:
   a total loss you re-enter the secrets (bot token, …) by hand; everything else
   (settings, device names, lists, schedules, history) comes back from the copy.
 
+The archive on this machine can also carry the backup of another app on the
+host (`also`), e.g. one made by tools/app-backup. Those may hold readable
+passwords, so they are never part of the copy that goes to Telegram.
+
 Commands:
     /snapshot      back up now; buttons for the away-copy
 
@@ -32,6 +36,8 @@ Config keys:
     keep            how many archives to keep (default 8)
     offsite_weekly  also send the keyless copy after each scheduled backup
                     (default false; the button under /snapshot overrides it)
+    also            list of {name, file[, max_age_days]}: finished backups of
+                    other apps to carry along (max_age_days default 3)
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ import sqlite3
 import tarfile
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -111,6 +118,26 @@ def read_settled(path: Path, pause: float = _READ_PAUSE_S) -> bytes:
     return data
 
 
+@dataclass(frozen=True)
+class Also:
+    """The finished backup of another app, carried inside ours."""
+    name: str
+    file: Path
+    max_age_days: float = 3.0
+
+    def problem(self) -> str:
+        """Why it is not a good backup right now; empty when it is."""
+        try:
+            with self.file.open("rb") as f:
+                made = os.fstat(f.fileno()).st_mtime
+        except FileNotFoundError:
+            return "its backup is missing"
+        except OSError:
+            return "its backup can't be read"
+        age = (time.time() - made) / 86400
+        return f"its backup is {age:.0f} days old" if age > self.max_age_days else ""
+
+
 class SelfBackupPlugin(Plugin):
     COMMANDS = [
         {"command": "snapshot", "description": "🗄 Back up NetSentry itself now"},
@@ -122,6 +149,7 @@ class SelfBackupPlugin(Plugin):
             self.cfg.get("config_dir", "~/.config/netsentry")))
         self._state_root = Path(self.ctx.state_dir).parent
         self._keep = max(1, int(self.cfg.get("keep", 8)))
+        self._also = self._read_also(self.cfg.get("also"))
         self._lock = threading.Lock()
         self._offsite_file = Path(self.ctx.state_dir) / "offsite.json"
         self._failed_file = Path(self.ctx.state_dir) / "last_failure"
@@ -131,6 +159,17 @@ class SelfBackupPlugin(Plugin):
                                     self._first_backup)
             timer.daemon = True
             timer.start()
+
+    def _read_also(self, raw: object) -> list[Also]:
+        found: list[Also] = []
+        for entry in raw if isinstance(raw, list) else []:
+            try:
+                found.append(Also(str(entry["name"]),
+                                  Path(os.path.expanduser(str(entry["file"]))),
+                                  float(entry.get("max_age_days", 3))))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                self.log.error("self_backup: `also` needs a name and a file, skipped: %r", entry)
+        return found
 
     @property
     def backup_dir(self) -> Path:
@@ -162,7 +201,8 @@ class SelfBackupPlugin(Plugin):
             ui.title(ui.OK, "NetSentry backup", "saved") + "\n"
             + ui.item(path.name, ui.plural(files, "file"), ui.size(size)) + "\n"
             f"Kept in {self._dir} (the newest {self._keep}).\n"
-            "It holds your vault and its key — treat it like a password file.\n\n"
+            + self._also_text()
+            + "It holds your vault and its key — treat it like a password file.\n\n"
             + self._offsite_text(),
             buttons=self._offsite_buttons() + [ui.nav_row()])
 
@@ -258,7 +298,31 @@ class SelfBackupPlugin(Plugin):
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
                     files += 1
+            if files and with_key:               # readable secrets: never in the away-copy
+                files += self._add_also(tar)
         return files
+
+    def _add_also(self, tar: tarfile.TarFile) -> int:
+        """Other apps' backups. One that can't be read costs only itself; /health says so."""
+        added = 0
+        for other in self._also:
+            try:
+                f = other.file.open("rb")
+            except OSError as e:
+                self.log.warning("self-backup: %s not included: %s", other.name, e)
+                continue
+            with f:         # replaced as a whole by its maker, so an open file stays whole
+                tar.addfile(tar.gettarinfo(arcname=f"also/{other.file.name}", fileobj=f), f)
+            added += 1
+        return added
+
+    def _also_text(self) -> str:
+        lines = []
+        for other in self._also:
+            problem = other.problem()
+            lines.append(f"{ui.ATTENTION} {other.name}: {problem}\n" if problem
+                         else f"{other.name} is in it too.\n")
+        return "".join(lines)
 
     @staticmethod
     def _check_archive(path: Path, files: int) -> None:
@@ -267,7 +331,8 @@ class SelfBackupPlugin(Plugin):
             found = 0
             for member in tar:
                 f = tar.extractfile(member)
-                if f is None or len(f.read()) != member.size:
+                if f is None or sum(len(b) for b in iter(lambda: f.read(1 << 20), b"")) \
+                        != member.size:
                     raise RuntimeError(f"the archive is damaged at {member.name}")
                 found += 1
         if found != files:
@@ -386,6 +451,11 @@ class SelfBackupPlugin(Plugin):
             self.log.exception("could not record the failed self-backup")
 
     def health(self) -> list[HealthCheck]:
+        return self._own_health() + [
+            HealthCheck(f"{other.name} backup", not problem, problem or "up to date")
+            for other in self._also for problem in (other.problem(),)]
+
+    def _own_health(self) -> list[HealthCheck]:
         name = _CHECK
         try:
             failed = self._failed_file.read_text(encoding="utf-8").strip()

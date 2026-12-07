@@ -239,6 +239,9 @@ plugins:
       keep: 8
       offsite_weekly: false           # also send a copy WITHOUT the vault key to
                                       # Telegram each week (or use the button)
+      # also:                         # carry another app's backup along; see
+      #   - name: Home Assistant      # tools/app-backup/README.md
+      #     file: /var/backups/homeassistant/homeassistant.tar.gz
 
   - name: locator                     # /where: rough position of every WiFi device
     enabled: true
