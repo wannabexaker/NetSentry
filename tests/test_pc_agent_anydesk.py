@@ -491,3 +491,20 @@ def test_the_agent_log_has_no_peer_id(box: Box) -> None:
             "Invoke-AnyDesk 'anydesk status' | Out-Null\nInvoke-AnyDesk 'anydesk off 30' | Out-Null")
     log = (box.root / "agent.log").read_text(encoding="utf-8-sig")
     assert "anydesk off 30 -> ok=True" in log and PHONE not in log and "Phone" not in log
+
+
+@windows
+@pytest.mark.parametrize("subject, ok", [
+    ("CN=AnyDesk Software GmbH, O=AnyDesk Software GmbH, L=Stuttgart, C=DE", True),
+    ("CN=AnyDesk Software GmbH, O=Somebody Else, C=DE", False),
+    ("CN=x, O=AnyDesk Software GmbH Helpers, C=DE", False),
+])
+def test_version_and_signer_of_the_program(box: Box, subject: str, ok: bool) -> None:
+    got = json.loads(box.run(
+        f". '{AGENT}'\n"                        # the real Get-AdProgram again
+        "function Get-Item { param($LiteralPath, $ErrorAction) [pscustomobject]@{ VersionInfo = "
+        "[pscustomobject]@{ ProductVersion = '9.8'; FileVersion = '9.8.1' } } }\n"
+        "function Get-AuthenticodeSignature { param($LiteralPath, $ErrorAction) [pscustomobject]@{ "
+        f"Status = 'Valid'; SignerCertificate = [pscustomobject]@{{ Subject = '{subject}' }} }} }}\n"
+        f"Out-Json (Get-AdProgram '{EXE} --service')"))
+    assert got == {"Version": "9.8.1", "SignerOk": ok}

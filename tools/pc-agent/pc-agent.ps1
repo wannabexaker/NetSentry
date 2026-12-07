@@ -564,13 +564,13 @@ function Get-AdProgram([string]$commandLine) {
     $exe = "$($Matches[1])$($Matches[2])"
     try {
         $info = (Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo
-        foreach ($v in $info.ProductVersion, $info.FileVersion) {
+        foreach ($v in $info.FileVersion, $info.ProductVersion) {      # '9.8.1' and '9.8'
             if (-not $r.Version -and "$v" -match '\d{1,4}(\.\d{1,5}){1,3}') { $r.Version = $Matches[0] }
         }
     } catch { }
     try {
         $sig = Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction Stop
-        $r.SignerOk = [bool]("$($sig.Status)" -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|[ ,"])AnyDesk Software GmbH')
+        $r.SignerOk = [bool]("$($sig.Status)" -eq 'Valid' -and $sig.SignerCertificate.Subject -cmatch '(^|, )O="?AnyDesk Software GmbH"?(,|$)')
     } catch { }
     return $r
 }
