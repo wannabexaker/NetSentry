@@ -1221,7 +1221,7 @@ class MikroTikRouter(Router):
         if rc != 0:
             return []
         line_re = re.compile(
-            r"^\s*\d+\s+\S*\s*"
+            r"^\s*\d+\s+(?:[A-Z]+\s+)?"              # flags (none on a static lease)
             r"(\d+\.\d+\.\d+\.\d+)\s+"               # ip
             r"([0-9A-F]{2}(?::[0-9A-F]{2}){5})"       # mac
             r"(?:\s+(\S.*?))?"                        # hostname (optional)

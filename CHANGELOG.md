@@ -2,6 +2,15 @@
 
 All notable changes to NetSentry.
 
+## [0.43.1] — 2026-12-07
+
+### Fixed
+
+- **Static DHCP leases lost the first digits of their address** (`10.0.0.8` was
+  read as `0.0.0.8`): the lease parser took them for the flags column, which is
+  empty on a static lease. `/internet` therefore listed such devices without
+  their host name, and not at all while they were offline.
+
 ## [0.43.0] — 2026-12-06
 
 ### Added
