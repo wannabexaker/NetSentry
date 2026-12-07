@@ -27,7 +27,8 @@ import logging
 import math
 import re
 import subprocess  # nosec B404 - fixed argv (no shell), see _argv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,13 @@ OK, OFF, FAULT = "ok", "off", "fault"
 POWER_ACTIONS = ("sleep", "hibernate", "shutdown", "restart", "cancel")
 _DROPS_CONNECTION = ("sleep", "hibernate")
 # ``summary`` is read-only: AI Mission Control's own picture (0.5.0 and newer).
-_FIXED_ACTIONS = ("status", "summary", "free-vram") + POWER_ACTIONS
+# AnyDesk on the PC (the anydesk plugin): look, off for a fixed time, on.
+ANYDESK_STATUS, ANYDESK_ON = "anydesk status", "anydesk on"
+ANYDESK_OFF = {30: "anydesk off 30", 120: "anydesk off 120"}
+_FIXED_ACTIONS = ("status", "summary", "free-vram", ANYDESK_STATUS, ANYDESK_ON,
+                  *ANYDESK_OFF.values()) + POWER_ACTIONS
+
+MC_MODELS = "mc models"
 
 DEFAULT_SERVICES = ("lmstudio", "hermes", "openclaw")
 
@@ -47,8 +54,9 @@ DEFAULT_SERVICES = ("lmstudio", "hermes", "openclaw")
 # ``mc models`` only reads.
 _TIMEOUTS = {"status": 30, "summary": 20, "share": 45, "free-vram": 60, "sleep": 20, "hibernate": 20,
              "shutdown": 30, "restart": 30, "cancel": 30, "start": 150, "stop": 60,
-             "mc": 210, "mc models": 20}
-_MAY_STILL_WORK = ("mc", "start")     # go on on the PC when nobody waits any more
+             "mc": 210, "mc models": 20, "anydesk": 45}
+_MAY_STILL_WORK = ("mc", "start", "anydesk")    # go on on the PC when nobody waits any more
+_ONLY_READS = (MC_MODELS, ANYDESK_STATUS)
 
 _SERVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # ``share <page> on|off``: a page of AI Mission Control shared over Tailscale
@@ -62,7 +70,6 @@ MC_SERVICE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _MODEL_KEY = r"(?!\S*\.\.)[A-Za-z0-9._@][A-Za-z0-9._/@-]{0,119}"      # qwen/qwen3-8b@q4_k_m
 _MAX_KEY = 120
 MC_MODEL_RE = re.compile(rf"^{_MODEL_KEY}$")
-MC_MODELS = "mc models"
 _MC_RES = (
     re.compile(r"^mc svc [a-z0-9_-]{1,32} (start|stop|restart)$"),
     re.compile(r"^mc all (start|stop)$"),
@@ -112,6 +119,7 @@ class AgentReply:
     detail: str = ""                 # for the log and /health, never raw stderr in chat
     dropped: bool = False            # sleep/hibernate: the connection went with the PC
     late: bool = False               # no answer in time, but the PC may still be doing it
+    refused: bool = False            # the agent does not know the action: an older agent
 
     @property
     def ok(self) -> bool:
@@ -435,6 +443,136 @@ def parse_models(data: Any) -> McModels:
                     game_auto_free=game if isinstance(game, bool) else None)
 
 
+# ─── AnyDesk ────────────────────────────────────────────────────
+
+ANYDESK_SCHEMA = "netsentry.anydesk/1"
+TRACE_STATES = ("ok", "missing", "unreadable", "unfamiliar")
+_PEER_RE = re.compile(r"[0-9]{6,12}")
+_UTC_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+_AD_VERSION_RE = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,5}){1,3}")
+_PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
+_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+_MAX_ACTIVE, _MAX_RECENT = 10, 20
+
+
+@dataclass(frozen=True)
+class AdSession:
+    dir: str                         # "in": someone on the PC; "out": the PC somewhere else
+    peer: str                        # AnyDesk id; "" = not known
+    alias: str                       # what the visitor calls itself: never trusted
+    start: float                     # epoch seconds
+    end: float | None                # None = active, or ended at a time that is not known
+    auth: str                        # user | password | token | "" (not known)
+
+
+@dataclass(frozen=True)
+class AdSettings:
+    acl: bool | None                 # allow-list; None = not set in AnyDesk (its default)
+    acl_count: int | None
+    interactive: str                 # always | window | never | default | "" (not known)
+    direct: str                      # on | off | default | ""
+    password_profiles: tuple[str, ...]
+    fingerprint: str                 # of the sensitive settings; "" = not known
+
+
+@dataclass(frozen=True)
+class AnyDeskStatus:
+    install: str                     # service | portable | none | "" (not known)
+    version: str
+    signer_ok: bool | None
+    running: bool | None
+    online: bool | None
+    off_until: float | None
+    processes: int | None            # AnyDesk processes alive; None = not known
+    trace: str                       # one of TRACE_STATES
+    active: tuple[AdSession, ...] | None     # None = not known, which is not "nobody"
+    recent: tuple[AdSession, ...]
+    settings: AdSettings | None
+    # A live process no log line explains: "backend" (a visitor, or a request),
+    # "other" (cannot tell), "" (none).
+    unexplained: str = ""
+
+
+def parse_utc(value: Any) -> float | None:
+    """Epoch seconds from the agent's ``2026-12-07T12:00:00Z``; None for anything else."""
+    if not isinstance(value, str) or not _UTC_RE.fullmatch(value):
+        return None
+    try:
+        return datetime.fromisoformat(value[:-1]).replace(tzinfo=timezone.utc).timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _one_of(value: Any, allowed: tuple[str, ...], default: str = "") -> str:
+    return value if isinstance(value, str) and value in allowed else default
+
+
+def _ad_session(raw: Any, start_key: str) -> AdSession | None:
+    if not isinstance(raw, dict):
+        return None
+    start = parse_utc(raw.get(start_key))
+    direction = _one_of(raw.get("dir"), ("in", "out"))
+    if start is None or not direction:
+        return None
+    peer = raw.get("peer")
+    end = parse_utc(raw.get("end"))
+    return AdSession(
+        dir=direction,
+        peer=peer if isinstance(peer, str) and _PEER_RE.fullmatch(peer) else "",
+        alias=_text(raw.get("alias"), 40), start=start,
+        end=max(start, end) if end is not None else None,
+        auth=_one_of(raw.get("auth"), ("user", "password", "token")))
+
+
+def _ad_settings(raw: Any) -> AdSettings | None:
+    if not isinstance(raw, dict):
+        return None
+    fingerprint = raw.get("fingerprint")
+    return AdSettings(
+        acl=_yes_no(raw.get("acl")), acl_count=_whole(raw.get("acl_count")),
+        interactive=_one_of(raw.get("interactive"), ("always", "window", "never", "default")),
+        direct=_one_of(raw.get("direct"), ("on", "off", "default")),
+        password_profiles=tuple(sorted({p for p in _str_list(raw.get("password_profiles"))
+                                        if _PROFILE_RE.fullmatch(p)}))[:10],
+        fingerprint=fingerprint if isinstance(fingerprint, str)
+        and _FINGERPRINT_RE.fullmatch(fingerprint) else "")
+
+
+def parse_anydesk(data: Any) -> AnyDeskStatus:
+    """An :class:`AnyDeskStatus` from the agent's ``anydesk status`` JSON. Never
+    raises. A session that cannot be read never turns into "nobody": ``active``
+    becomes None, or ``unexplained`` says there may be more."""
+    data = data if isinstance(data, dict) else {}
+
+    def listed(value: Any) -> list[Any] | None:
+        # Windows PowerShell 5.1 writes a one-element array as the bare element.
+        return [value] if isinstance(value, dict) else value if isinstance(value, list) else None
+
+    unexplained = _one_of(data.get("unexplained"), ("backend", "other"),
+                          "other" if data.get("unexplained") else "")
+    active: tuple[AdSession, ...] | None = None
+    raw_active = listed(data.get("active"))
+    if raw_active is not None:
+        good = [s for s in (_ad_session(r, "since") for r in raw_active[:_MAX_ACTIVE]) if s]
+        if len(good) < len(raw_active):
+            unexplained = unexplained or "other"
+        active = tuple(replace(s, end=None) for s in good) if good or not raw_active else None
+    if not active and unexplained:
+        active = None
+    recent = [_ad_session(r, "start") for r in (listed(data.get("recent")) or [])[:_MAX_RECENT]]
+    version = data.get("version")
+    processes = _whole(data.get("processes"))
+    return AnyDeskStatus(
+        install=_one_of(data.get("install"), ("service", "portable", "none")),
+        version=version if isinstance(version, str) and _AD_VERSION_RE.fullmatch(version) else "",
+        signer_ok=_yes_no(data.get("signer_ok")), running=_yes_no(data.get("running")),
+        online=_yes_no(data.get("online")), off_until=parse_utc(data.get("off_until")),
+        processes=processes if processes is not None and processes >= 0 else None,
+        trace=_one_of(data.get("trace"), TRACE_STATES, "unfamiliar"),
+        active=active, recent=tuple(s for s in recent if s is not None),
+        settings=_ad_settings(data.get("settings")), unexplained=unexplained)
+
+
 # ─── the client ─────────────────────────────────────────────────
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -573,6 +711,31 @@ class PcAgent:
             return AgentReply(FAULT, detail=_NOT_A_NAME), None
         return self._summary_from(self.run(action), keep_faults=True)
 
+    # AnyDesk on the PC. Four fixed words; ``off`` sets up its own way back on
+    # the PC before it stops anything, and answers ok:false when it could not.
+
+    def anydesk(self) -> tuple[AgentReply, AnyDeskStatus | None]:
+        """Read-only: on or off, who is connected, the last sessions, settings."""
+        reply = self.run(ANYDESK_STATUS)
+        if not reply.ok:
+            return reply, None
+        if reply.data.get("schema") != ANYDESK_SCHEMA:
+            return AgentReply(FAULT, detail="the AnyDesk answer could not be read"), None
+        try:
+            return reply, parse_anydesk(reply.data)
+        except Exception as e:                  # its text could quote a peer id
+            log.error("PC agent AnyDesk answer could not be parsed (%s)", type(e).__name__)
+            return AgentReply(FAULT, detail="the AnyDesk answer could not be read"), None
+
+    def anydesk_off(self, minutes: int) -> AgentReply:
+        action = ANYDESK_OFF.get(minutes)
+        if action is None:
+            return AgentReply(FAULT, detail="that is not a time AnyDesk can be switched off for")
+        return self.run(action)
+
+    def anydesk_on(self) -> AgentReply:
+        return self.run(ANYDESK_ON)
+
     def start(self, service_id: str) -> AgentReply:
         return self.run(f"start {service_id}")
 
@@ -595,7 +758,7 @@ class PcAgent:
                 return AgentReply(OK, {"ok": True}, "the PC went to sleep under the connection",
                                   dropped=True)
             return AgentReply(OFF, detail=f"no answer within {timeout} s",
-                              late=verb in _MAY_STILL_WORK and action != MC_MODELS)
+                              late=verb in _MAY_STILL_WORK and action not in _ONLY_READS)
         except OSError as e:
             log.error("PC agent: could not start ssh: %s", e)
             return AgentReply(FAULT, detail=_NO_SSH)
@@ -629,12 +792,16 @@ class PcAgent:
         if rc == 64:
             log.error("PC agent refused %r: %s", verb, _first_line(err))
             return AgentReply(FAULT, detail="the agent on the PC refused the action — "
-                                            "its list differs from NetSentry's")
+                                            "its list differs from NetSentry's", refused=True)
+        # What the agent says about AnyDesk can hold peer ids: never in the log.
+        private = verb == "anydesk"
         if rc != 0:
-            log.error("PC agent %r failed (exit %d): %s", verb, rc, _first_line(err))
+            log.error("PC agent %r failed (exit %d): %s", verb, rc,
+                      "(text left out)" if private else _first_line(err))
             return AgentReply(FAULT, detail=f"the agent on the PC failed (exit {rc})")
         if not data:
-            log.error("PC agent %r: unreadable answer %r", verb, out[:200])
+            log.error("PC agent %r: unreadable answer %r", verb,
+                      f"({len(out)} characters)" if private else out[:200])
             return AgentReply(FAULT, detail="the agent's answer could not be read")
         return AgentReply(OK, data)
 

@@ -28,7 +28,7 @@ _CATEGORIES: list[tuple[str, str, tuple[str, ...]]] = [
     ("sys", "🩺 System", ("self_check", "site_watch", "access", "connected_apps", "settings",
                          "power", "maintenance",
                          "workstation", "hidway_ops",
-                         "ai_control",
+                         "ai_control", "anydesk",
                          "config_backup",
                          "self_backup", "health_monitor", "morning_briefing",
                          "telegram_bot")),

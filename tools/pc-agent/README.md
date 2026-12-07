@@ -20,6 +20,9 @@ No shell, no file copy, no other port forward.
 | `mc models` | Read-only: installed models with their size, the models each agent may use, whether game mode is on | `{"Models":[{"Key","SizeMB"}],"Agents":{id:[keys]},"GameAutoFree"}` |
 | `start <id>` / `stop <id>` | Starts/stops one service through your launcher module | `{"ok","id","running","reported","reason"?}` |
 | `free-vram` | Asks the launcher to free graphics memory | `{"ok","gpu"}` |
+| `anydesk status` | Read-only: AnyDesk on or off, who is connected, the last 20 sessions, protection settings | see [AnyDesk](#anydesk) |
+| `anydesk off 30` / `anydesk off 120` | Sets up a one-time task that starts AnyDesk again after 30 / 120 minutes, checks it, then stops the service | `{"ok","reason","running","off_until","left","session_left"}` |
+| `anydesk on` | Starts the service, checks it, then removes the task | the same |
 | `sleep` / `hibernate` | Answers `{"ok":true}`, then the PC sleeps (the connection drops) | |
 | `shutdown` / `restart` | Happens in 15 s | `{"ok":true,"in_seconds":15}` |
 | `cancel` | Aborts a pending shutdown/restart | `{"ok":true}` |
@@ -31,6 +34,44 @@ Control itself produces (`Get-ShownServices`, `Get-ModelCatalogCached`); what is
 handed on comes from those lists, never from the request. An unknown name is
 refused like any other action (exit 64). A failed action still answers with the
 summary — its `LastAction` says `failed` and why.
+
+### AnyDesk
+
+The script never calls `AnyDesk.exe` and never writes an AnyDesk file. It reads:
+
+- `AppData\Roaming\AnyDesk\ad.trace` of every local profile (sessions),
+- `C:\ProgramData\AnyDesk\connection_trace.txt` (how a visitor was let in),
+- a few keys of `system.conf` and `service.conf` there (protection settings),
+- Windows' lists of services, processes and connections.
+
+It reads at most the last 2 MB of a log, follows no links and returns no line as it
+is. The answer (times in UTC, `null` = not known):
+
+```json
+{"schema":"netsentry.anydesk/1","time":"2026-12-07T12:00:00Z",
+ "install":"service","version":"9.8.1","signer_ok":true,
+ "running":true,"online":true,"off_until":null,"processes":3,
+ "trace":"ok","unexplained":null,
+ "active":[{"dir":"in","peer":"100200300","alias":"","since":"2026-12-07T11:48:02Z","auth":"token"}],
+ "recent":[{"dir":"in","peer":"100200300","alias":"","start":"2026-12-06T09:00:00Z","end":"2026-12-06T09:15:00Z","auth":"user"}],
+ "settings":{"acl":true,"acl_count":2,"interactive":"default","direct":"default",
+             "password_profiles":["_unattended_access"],"fingerprint":"<hmac>"}}
+```
+
+- `active` is `[]` only when the log can be read and no process could be a visitor.
+  `unexplained` is `backend` when a visitor's process runs that no log line
+  explains, `other` for an AnyDesk process the script does not know.
+- `install`: `service`, `portable`, `none`. `trace`: `ok`, `missing`, `unreadable`,
+  `unfamiliar`. `auth`: `user`, `password`, `token`.
+- `fingerprint` is an HMAC-SHA256 over the sensitive settings. Its key,
+  `anydesk.key`, is made on first use in the script's folder and stays there. If you
+  delete it, NetSentry reports one change of the settings.
+- `reason` after `off` or `on`: `no_service`, `disabled`, `no_task` (nothing was
+  stopped), `not_stopped` (started again), `not_started`. `left` counts the AnyDesk
+  processes that still run, `session_left` says if one of them may hold a session.
+
+The task is called `NetSentry AnyDesk on` and runs `sc.exe start AnyDesk` as SYSTEM.
+These actions need a login with administrator rights.
 
 The same key may open exactly one local forward, to `127.0.0.1:1234` on the PC
 (LM Studio's OpenAI-compatible server), so NetSentry can use the model.
@@ -95,7 +136,7 @@ The script logs every action (never the text of a refused request) to
 ## Remove access
 
 Delete the key's line from the `authorized_keys` file. Nothing else is needed;
-the folder can be deleted too.
+the folder can be deleted too, and the task `NetSentry AnyDesk on` if there is one.
 
 ## Wake-on-LAN checklist
 

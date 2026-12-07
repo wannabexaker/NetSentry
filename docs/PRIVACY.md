@@ -124,3 +124,20 @@ NetSentry's user must be able to read the FTL database — the same access
 `/health` lists **Privacy map: Pi-hole DB readable** and **Privacy map:
 collector ran in the last hour**. With `morning_briefing` loaded, the briefing
 has one line about yesterday's calls home.
+
+## AnyDesk ids
+
+This is about the [`anydesk`](WORKSTATION.md#anydesk-anydesk) plugin, not the
+privacy map. The id of a device that connects can belong to someone else, so:
+
+- Ids, the names visitors give themselves and session times are kept in
+  `anydesk/state.json` (readable by NetSentry's user only) for 90 days. A device you
+  named stays until you tap **Forget**.
+- They are shown in your chat and nowhere else: not in the log, the dashboard,
+  `/health`, read access, connected apps or what the AI gets. Telegram keeps your
+  chat, as with every message.
+- Network addresses of visitors are not collected.
+- NetSentry's own backup (`/snapshot`) contains its state files, this one too. A
+  backup can therefore hold ids for longer than 90 days.
+- AnyDesk's password hashes, keys and login tokens never leave the PC. The PC
+  sends one fingerprint, made with a key that stays there, to notice a change.

@@ -15,6 +15,7 @@ with the adversarial view.
 | Pi-hole FTL DB | DNS history of the whole household |
 | Dashboard session token | Read access to live device inventory/traffic |
 | Router config backups | The entire network configuration |
+| AnyDesk on the gaming PC | Full control of that PC for whoever is let in |
 | Connected apps' tokens | Read access to the cards the owner ticked, from one machine |
 
 ## Trust boundaries
@@ -29,6 +30,10 @@ with the adversarial view.
    as the owner's and the token belongs to that machine.
 6. **Read service → NetSentry.** The service is exposed to the tailnet, so
    NetSentry reads its files as untrusted input; it cannot give anyone access.
+
+7. **AnyDesk's files → PC agent.** Ordinary users of the PC can write some of them,
+   and a visitor chooses its own name. Read with limits, parsed strictly, never
+   passed on as they are.
 
 ## Adversaries
 
@@ -52,6 +57,8 @@ with the adversarial view.
 | **Spoofing** while connecting (seen or guessed code) | 8-character code, 10 min, one use, 5 tries; the owner's tap shows the machine's name from Tailscale and a number both sides calculate | ✅ |
 | **Elevation** — read service compromised | Own user, sandbox, no access to NetSentry's files, tailnet addresses only; no actions exist; the list of apps is NetSentry's | ✅ |
 | **Removed app returns** with a restored backup | Random revision in the list and its export; a mismatch pauses all apps until confirmed | ◑ not for a whole disk image |
+| **Stranger on the PC** through AnyDesk | `anydesk`: urgent alert for an unknown device, changed protection settings, off in two taps; prevention (allow-list, two-factor) is set by hand in AnyDesk | ✅ detect |
+| **Lock-out** by switching AnyDesk off | The PC sets up and checks the restart before it stops the service; the start type stays as it is | ✅ |
 | **Destructive fat-finger / hijack** | Confirmation tier on destructive commands | ✅ |
 | **On-path LAN attack** (ARP spoof / MITM) | `threat_detector`: IP/MAC conflict + MAC-change detection | ✅ detect |
 | **DNS exfil / DGA / malware C2** | `threat_detector`: tunnel aggregation + high-abuse TLDs + newly-seen domains | ✅ detect |
@@ -67,6 +74,11 @@ with the adversarial view.
   attacks and can false-positive; first run baselines silently to limit noise.
 - **Rogue-DHCP / deauth / port-scan** detection needs router-side features not
   yet wired.
+- **AnyDesk is watched through its own log**, which is not documented and can be
+  changed by the PC's user or an administrator. A renamed copy is not seen. What
+  cannot be read is "not known", never "nobody".
+- **A compromised NetSentry host** could switch AnyDesk off and on and read the ids
+  of its visitors. It gets no shell on the PC and no AnyDesk password.
 - **A connected app proves its machine, not the program.** Anything running as
   the owner there can read the same cards.
 - **Text in cards can come from hostile devices** (names, domains). It is cleaned

@@ -335,7 +335,8 @@ Callback data: `workstation:v` (refresh), `:new` (open as a new message),
 `:abort` (cancel a pending shutdown/restart), `:no` (cancel the confirmation).
 Buttons of older versions: `:ai` and `:sh:…` open the [`ai_control`](#ai_control)
 screens (they never act); `:start:<id>`, `:stop:<id>` and `:vram` show `/pc`.
-The `🤖 AI Mission Control` button appears when `ai_control` is loaded.
+The `🤖 AI Mission Control` button appears when `ai_control` is loaded, the AnyDesk
+line and button when [`anydesk`](#anydesk) is.
 
 | Key | Type | Default | Notes |
 |---|---:|---|---|
@@ -382,6 +383,40 @@ shown again instead of acted on.
   enabled: true
   config: {}
 ```
+
+## `anydesk`
+
+`/anydesk`: AnyDesk on the gaming PC: off, available or in use, the last sessions,
+alerts, off for 30 minutes or 2 hours. Guide:
+[WORKSTATION.md](WORKSTATION.md#anydesk-anydesk). It borrows the
+[`workstation`](#workstation) plugin's agent and runs pc-agent's four fixed words
+`anydesk status`, `anydesk off 30`, `anydesk off 120` and `anydesk on`.
+
+Schedule: `watch` every `poll_minutes`, only when the newest reading of the PC
+says it is on. With the workstation's `poll_minutes: 0` nothing tells it that the
+PC came on, so it only looks after you opened `/pc` or `/anydesk`. An agent
+without these actions is asked once an hour.
+
+Messages: `urgent` unknown device connected; `info` known device connected or left
+(can be switched off); `recovery` unknown device left; `attention` someone may be
+connected (two looks in a row) and changed protection settings. The first run
+takes what it finds as known and only announces a session that is active now.
+
+State: `anydesk/state.json` (0600): sessions with their AnyDesk ids for 90 days,
+your named devices until you forget them, the accepted protection settings, what was announced. No card
+for connected apps. `/health`: `AnyDesk watch` (the log could not be read on three
+looks in a row) and `AnyDesk comes back` (still off ten minutes after its time).
+
+Callback data: `anydesk:h` (main / refresh), `:new` (as a new message), `:s`
+(sessions), `:d` (devices), `:p` (protection), `:q:1|0` and `:qa` (messages about
+known devices), `:a:30|120` and `:e` (ask: off), `:y:<minutes>:<token>` (off), `:on`,
+`:n` (cancel), `:m:<ref>` / `:k:<ref>` (this is mine), `:g:<ref>:<i>` (its name),
+`:f:<ref>` (forget), `:w:<ref>` / `:wp:<ref>` (it was me). References are random;
+an AnyDesk id is never in them.
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `poll_minutes` | int | `2` | 1–59; `0` = only look when asked |
 
 ## `hidway_ops`
 

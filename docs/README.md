@@ -13,8 +13,8 @@ new host and Operations for an existing deployment.
   exact commands, verification, and recovery.
 - [Troubleshooting](TROUBLESHOOTING.md) — bot, DNS, router, dashboard, health,
   and AI-server failure paths.
-- [Gaming PC](WORKSTATION.md) — `/pc` and `/aicontrol`: watch, wake and manage
-  a PC from Telegram through a restricted key.
+- [Gaming PC](WORKSTATION.md) — `/pc`, `/aicontrol` and `/anydesk`: watch, wake and
+  manage a PC from Telegram through a restricted key, and see who uses AnyDesk on it.
 - [HIDway from the phone](HIDWAY_OPS.md) — `/hidway`: HIDway's connected PCs,
   unknown keys, and approving HIDway updates.
 - [Locator](LOCATOR.md) — `/where`: rough position of every WiFi device, and

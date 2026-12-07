@@ -2,6 +2,24 @@
 
 All notable changes to NetSentry.
 
+## [0.47.0] — 2026-12-07
+
+### Added
+
+- **AnyDesk on the gaming PC (`/anydesk`)**: off, available with nobody connected,
+  or in use, with who, since when and how long. What cannot be read is shown as
+  not known, never as "nobody". `/pc` shows the same in one line.
+- **Messages**: an unknown device connected (urgent), one of your devices
+  connected (quiet, can be switched off), the end with its length, someone may be
+  connected but the log does not say who, and changed protection settings.
+- **Off for 30 minutes or 2 hours**, in two taps. The PC sets up and checks the
+  restart before it stops anything, so AnyDesk comes back without NetSentry.
+- `⚙ Protection` lists what to improve by hand in AnyDesk. NetSentry never changes
+  its password, allow-list or files.
+- Off by default. It needs the `workstation` plugin and the new
+  `tools/pc-agent/pc-agent.ps1` on the PC; with the old one `/anydesk` says that
+  the agent needs an update. Guide: `docs/WORKSTATION.md`.
+
 ## [0.46.0] — 2026-12-07
 
 ### Added

@@ -206,7 +206,8 @@ def test_the_list_is_fixed_and_ssh_runs_without_a_shell() -> None:
     pc = _FakePc()
     agent = _agent(pc)
     assert agent.allowed == {"status", "summary", "free-vram", "sleep", "hibernate", "shutdown", "restart",
-                             "cancel", "start lmstudio", "stop lmstudio", "start hermes",
+                             "cancel", "anydesk status", "anydesk off 30", "anydesk off 120",
+                             "anydesk on", "start lmstudio", "stop lmstudio", "start hermes",
                              "stop hermes", "start openclaw", "stop openclaw"}
     seen = {}
 

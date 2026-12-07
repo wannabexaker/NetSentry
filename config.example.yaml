@@ -209,6 +209,11 @@ plugins:
     enabled: false                    # models, agent models, game mode, page sharing.
     config: {}                        # no keys: uses the workstation plugin's PC (docs/WORKSTATION.md)
 
+  - name: anydesk                     # /anydesk: is someone using AnyDesk on that PC? Alerts,
+    enabled: false                    # and off for a while. Uses the workstation plugin's PC.
+    config:                           # docs/WORKSTATION.md#anydesk-anydesk
+      poll_minutes: 2                 # only while the PC is known to be on; 0 = only when asked
+
   - name: remote_keyboard             # dashboard "Remote": type and use the mouse on the PC
     enabled: false                    # off unless enabled AND relay_host set (or transport: local);
     config:                           # needs HIDway's relay on this host — docs/WORKSTATION.md

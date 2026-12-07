@@ -86,7 +86,7 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 | `plugins.wifi_monitor` | Monitor-mode capture; findings handed to `threat_detector` |
 | `plugins.lan_dashboard` | Flask HTTP dashboard |
 | `plugins.locator` | Position estimate and floor-map rendering; sensor firmware in `firmware/locator-sensor/` |
-| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `connected_apps`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
+| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `connected_apps`, `workstation`, `ai_control`, `anydesk`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -213,6 +213,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/maintenance` | `maintenance` | Upgrade and clean up the Pi; needs the root helper ([install](docs/INSTALL.md)) |
 | `/pc` | `workstation` | Gaming PC status, wake, sleep, shut down, restart ([guide](docs/WORKSTATION.md)) |
 | `/aicontrol` | `ai_control` | AI Mission Control on the PC: services, models, game mode, page sharing ([guide](docs/WORKSTATION.md#ai-mission-control-aicontrol)) |
+| `/anydesk` | `anydesk` | AnyDesk on the PC: is someone connected, alerts, off for a while ([guide](docs/WORKSTATION.md#anydesk-anydesk)) |
 | `/hidway` | `hidway_ops` | HIDway: connected PCs, unknown keys, approve HIDway updates ([guide](docs/HIDWAY_OPS.md)) |
 | `/backup` | `config_backup` | Router config backup now |
 | `/snapshot` | `self_backup` | NetSentry backup now; optional copy without the vault key to Telegram |
@@ -251,7 +252,7 @@ NetSentry/
 ├── docs/                            — install, operations, plugins, security, threat model
 ├── firmware/locator-sensor/         — ESP32 sensor firmware for /where (PlatformIO)
 ├── tools/
-│   ├── pc-agent/                    — script the PC runs for /pc (fixed action list)
+│   ├── pc-agent/                    — script the PC runs for /pc, /aicontrol, /anydesk (fixed action list)
 │   ├── read-agent/                  — script a read-only key runs (read_access)
 │   └── read-service/                — process that answers connected apps (connected_apps)
 ├── assets/                          — logo and diagrams

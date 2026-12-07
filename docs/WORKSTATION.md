@@ -5,8 +5,9 @@ local-AI PC — from Telegram, with buttons only: is it on, how hot is the GPU,
 which AI services run; wake it, put it to sleep, shut it down or restart it. A
 read-only card on the dashboard's System page shows the same picture. The AI
 on the PC itself — services, models, game mode, page sharing — is the
-`ai_control` plugin's [`/aicontrol`](#ai-mission-control-aicontrol), which
-reaches the PC through this plugin.
+`ai_control` plugin's [`/aicontrol`](#ai-mission-control-aicontrol), and who uses
+AnyDesk on it is the `anydesk` plugin's [`/anydesk`](#anydesk-anydesk). Both reach
+the PC through this plugin.
 
 ## What you need
 
@@ -79,6 +80,7 @@ and one line per service with its model and memory.
 | `😴 Sleep` | Two taps; confirmed only once the PC stops answering |
 | `⏻ Shut down` / `🔁 Restart` | Two taps; happens in 15 s, with `✖ Cancel` until then |
 | `🤖 AI Mission Control` | Opens [`/aicontrol`](#ai-mission-control-aicontrol) in the same message (shown when the `ai_control` plugin is loaded) |
+| `🪟 AnyDesk` | Opens [`/anydesk`](#anydesk-anydesk) (shown when the `anydesk` plugin is loaded, with one line from its last look) |
 | `🔄 Refresh` | Reads the PC again |
 
 Every step edits the same message. When something fails, the message says what
@@ -214,6 +216,95 @@ devices on your tailnet can open it). A link opens only while the page is up
 - Typed, the answer follows a `⏳ Asking the PC…` line; from a button it
   replaces it.
 
+## AnyDesk (`/anydesk`)
+
+Is AnyDesk on the PC only available, or is someone using it? The first line says it:
+
+| | Meaning |
+|---|---|
+| ⚪ off | Its service is stopped and no AnyDesk program runs |
+| 🟢 available, nobody connected | The PC could read AnyDesk's log, and no program on it could be a visitor |
+| 🟠 in use | Who, since when, for how long, and how they were let in |
+| ❔ not known | With the reason: the PC is off, the log cannot be read or looks new, or someone may be connected |
+
+```
+🪟 AnyDesk on Gaming PC — 🟠 in use
+━━━━━━━━━━━━━━━━━
+From Phone since 14:05 (12 min)
+Let in by: saved login
+Version 9.8.1 · online
+Protection: allow-list not set · password set
+
+[⛔ End and keep off 30 min]
+[⏸ Off for 2 h]
+[🕘 Last sessions] [📱 My devices]
+[⚙ Protection]
+[🔔 My devices' messages: on]
+[🔄 Refresh] [⬅ PC]
+[🏠 Menu]
+```
+
+### Set-up
+
+1. Copy the new `tools/pc-agent/pc-agent.ps1` to the PC and fill in its settings
+   block again ([README](../tools/pc-agent/README.md)). The login NetSentry uses
+   must be an administrator.
+2. Enable the plugin next to `workstation`, then restart NetSentry:
+
+   ```yaml
+   - name: anydesk
+     enabled: true
+     config:
+       poll_minutes: 2
+   ```
+
+3. Open `/anydesk` → `📱 My devices` and name your own devices. Compare the id with
+   the one AnyDesk shows on that device.
+
+### What it tells you
+
+It looks every 2 minutes while the PC is known to be on. The PC also sends the
+last 20 sessions, so one that fits between two looks is reported too, only later.
+
+- 🚨 **An unknown device connected**, with `⛔ End and keep off 30 min` and
+  `📱 This is mine`.
+- ℹ️ **One of your devices connected or left.** Quiet; `🔕 Stop these messages`
+  switches them off.
+- ⚠️ **Someone may be connected**: for two looks AnyDesk has run the program it
+  uses for a visitor, and its log does not say who it is.
+- ⚠️ **Protection settings changed**: allow-list, passwords, what a visitor may do,
+  or the program's signature. `✅ It was me` accepts exactly that change.
+
+Sessions from the PC to another one are shown, not announced.
+
+### Off and on
+
+`⏸ Off` and `⛔ End` take two taps. The question says whose session ends; if you are
+connected through AnyDesk yourself, you are cut off. The PC first sets up a
+one-time Windows task that starts AnyDesk again and checks it. Only then does it
+stop the service. If the task cannot be set up, nothing is stopped. The PC brings
+AnyDesk back without NetSentry, and a restart of the PC does too.
+
+Stopping the service ends all sessions, not one. If an AnyDesk program still runs
+afterwards, the answer says so.
+
+### Protection
+
+`⚙ Protection` shows the allow-list, saved passwords and the version, with what to
+do by hand. No button changes them. The allow-list helps most: with it, only your
+own devices can connect, also when someone knows the password.
+
+### Limits
+
+- AnyDesk does not document its log. An update can change it; `/anydesk` then says
+  "not known" and `/health` reports it after three looks.
+- It only sees a program called `AnyDesk.exe`. A renamed copy or another remote
+  tool is not seen.
+- Someone with administrator rights on the PC can change the log and the agent.
+- Two minutes are enough to do harm. NetSentry reports; the allow-list and
+  two-factor prevent.
+- A portable AnyDesk is watched but cannot be switched off from here.
+
 ## What it tells you by itself
 
 Every `poll_minutes` (default 5) it looks at the PC — one short ssh call,
@@ -239,7 +330,7 @@ once (and again when it recovers).
   for, the PC runs that script, which compares the request against its list —
   `status`, `summary` (read-only), start/stop of the named services, free VRAM,
   sharing a page, AI Mission Control's `mc …` controls (only for names on AI
-  Mission Control's own lists), sleep, hibernate, shut down, restart, cancel —
+  Mission Control's own lists), the four `anydesk …` words, sleep, hibernate, shut down, restart, cancel —
   and refuses anything else. No shell, no file
   copy, and only one port forward (to LM Studio on the PC's own loopback). The
   key only works from NetSentry's address (`from=`).

@@ -161,7 +161,7 @@ class WorkstationPlugin(Plugin):
         if self._tunnel is not None:
             self._tunnel.stop()
 
-    # ─── for ai_control ──────────────────────────────────────────
+    # ─── for ai_control and anydesk ──────────────────────────────
 
     def pc_agent(self) -> PcAgent | None:
         """The agent that reaches the PC (None when no PC is configured). The
@@ -172,6 +172,26 @@ class WorkstationPlugin(Plugin):
     def can_wake(self) -> bool:
         """Wake-on-LAN is set up, so ``workstation:wake`` can wake the PC."""
         return bool(self._mac)
+
+    @property
+    def label(self) -> str:
+        """What the owner calls the PC."""
+        return self._label
+
+    def last_reading(self) -> tuple[float, str] | None:
+        """When the PC was last read, and ``on``/``off``/``fault``. Never asks it."""
+        last = self._last
+        if last is None:
+            return None
+        return last[0], {OK: "on", OFF: "off"}.get(last[1].outcome, "fault")
+
+    def _anydesk(self) -> tuple[str, list]:
+        """The anydesk plugin's one line, from its last look, and the way to it."""
+        plugin = ui.plugin_named(self.ctx, "anydesk")
+        line = getattr(plugin, "pc_line", None)
+        if not callable(line):
+            return "", []
+        return str(line()), [ui.button("🪟 AnyDesk", "anydesk:h")]
 
     def _ai_control_row(self) -> list:
         if ui.plugin_named(self.ctx, "ai_control") is None:
@@ -357,6 +377,9 @@ class WorkstationPlugin(Plugin):
         name = self.ctx.name
         lines = [ui.title(ICON, self._label, f"{ui.OK} on")]
         lines += self._reading_lines(st)
+        anydesk_line, anydesk_row = self._anydesk()
+        if anydesk_line:
+            lines.append(anydesk_line)
         if st.error:
             lines.append(f"{ui.INFO} The PC could not read its AI launcher, so services "
                          "are unknown.")
@@ -374,6 +397,7 @@ class WorkstationPlugin(Plugin):
         if not st.logged_on:
             rows.append(ui.url_row(("⌨️ Open remote keyboard", self._keyboard_link())))
         rows.append(self._ai_control_row())
+        rows.append(anydesk_row)
         rows.append([ui.button("😴 Sleep", f"{name}:ask:sleep"),
                      ui.button("⏻ Shut down", f"{name}:ask:shutdown"),
                      ui.button("🔁 Restart", f"{name}:ask:restart")])
