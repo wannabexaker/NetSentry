@@ -366,7 +366,7 @@ def test_how_a_visitor_was_let_in(box: Box) -> None:
 
 # ─── settings ───────────────────────────────────────────────────
 
-SECRET = "0123456789abcdef0123456789abcdef"
+SECRET = "0123456789abcdef" * 2                # invented
 CONF = (f"ad.security.permission_profiles._unattended_access.pwd={SECRET}\n"
         f"ad.security.permission_profiles._unattended_access.salt={SECRET}\n"
         "ad.security.permission_profiles._full_access.pwd=\n"
