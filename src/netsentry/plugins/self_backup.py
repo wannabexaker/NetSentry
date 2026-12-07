@@ -99,23 +99,23 @@ def read_settled(path: Path, pause: float = _READ_PAUSE_S) -> bytes:
             return _copy_of_database(path)
         except sqlite3.DatabaseError:
             pass                        # not a database after all: copy the bytes
-    data = b""
+    data = whole = b""
     for attempt in range(_READ_TRIES):
         if attempt:
             time.sleep(pause)
         before = path.stat()
         data = path.read_bytes()
         after = path.stat()
-        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size) \
-                or len(data) != after.st_size:
-            continue
         if path.suffix == ".json":
             try:
                 json.loads(data)
             except ValueError:
                 continue
-        break
-    return data
+            whole = data                # good enough if the file never holds still
+        if (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size) \
+                and len(data) == after.st_size:
+            return data
+    return whole or data
 
 
 @dataclass(frozen=True)

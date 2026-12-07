@@ -14,7 +14,9 @@ message, edited in place, with buttons only:
 
 Every action first shows ``⏳ <what>…`` in the same message, runs on a worker
 thread (a model load takes a minute) and ends on the screen it belongs to,
-with AI Mission Control's own "Last action" line (✅ ok / ❌ failed + why).
+with AI Mission Control's own "Last action" line (✅ ok / ❌ failed + why). One
+that takes longer than the PC waits is shown as still working, and the message
+changes once more when it ends, unless another button was tapped meanwhile.
 
 The PC is the ``workstation`` plugin's: this plugin has no config of its own
 and borrows that plugin's agent (one host, one key, one Wake-on-LAN set-up).
@@ -29,6 +31,7 @@ shown again instead of acted on. Services go by their id, checked against the la
 from __future__ import annotations
 
 import threading
+import time
 import zlib
 from typing import Any, Callable
 
@@ -54,6 +57,11 @@ _LAST_ICON = {"ok": ui.OK, "running": ui.WORKING, "failed": ui.FAILED}
 _BROKEN = (f"{ui.FAILED} That did not finish — something went wrong inside NetSentry. "
            "Details are in its log.")
 _CHANGED = f"{ui.INFO} The list changed — nothing was done. Pick again."
+_STILL = f"{ui.WORKING} Still working on the PC. This message changes when it is done."
+_GAVE_UP = (f"{ui.ATTENTION} No result from the PC yet, so NetSentry stopped waiting. "
+            "Tap Refresh to look again.")
+_FOLLOW_EVERY_S = 30
+_FOLLOW_TIMES = 16                      # 8 min: a model switch can take seven
 _SLOW = "This can take a minute or two; this message changes when it is done."
 
 Screen = tuple[str, list]
@@ -68,6 +76,8 @@ class AiControlPlugin(Plugin):
     def on_load(self) -> None:
         self._lock = threading.Lock()
         self._busy = False
+        self._taps = 0                          # a later tap ends the wait for a slow action
+        self._pause = time.sleep
         self._summary: McSummary | None = None
         self._models: McModels | None = None
         # kind -> (items, tag): what the index buttons of that list mean
@@ -91,6 +101,7 @@ class AiControlPlugin(Plugin):
     def on_command(self, command: str, args: str, chat_id: int) -> None:
         if command != "/aicontrol":
             return
+        self._taps += 1
         if self._agent() is None:
             self._show(chat_id, None, *self._not_set_up())
             return
@@ -106,6 +117,7 @@ class AiControlPlugin(Plugin):
         # o:<agent>:1|0 (open: start + share / close) | xa (ask: stop all) | xy (stop all) | g:1|0 (game mode) |
         # ld:<tag>:<i> (load) | ul (unload) | us:<tag>:<agent i>:<model i> |
         # sh:<tag>:<page i>:1|0 (share a page over Tailscale, or stop)
+        self._taps += 1
         _, verb, arg = (data.split(":", 2) + ["", ""])[:3]
         answer = getattr(self.notifier, "answer_callback", None)
 
@@ -224,19 +236,24 @@ class AiControlPlugin(Plugin):
         ack(toast)
         try:
             self._show(chat_id, message_id, waiting, [])
-            self._spawn(self._finish, chat_id, message_id, call, failed, after)
+            self._spawn(self._finish, chat_id, message_id, call, failed, after, self._taps)
         except Exception:
             with self._lock:
                 self._busy = False
             raise
 
     def _finish(self, chat_id: int, message_id: int, call: Action, failed: str,
-                after: Callable[[McSummary], Screen]) -> None:
+                after: Callable[[McSummary], Screen], tap: int) -> None:
+        working = False
         try:
             reply, summary = call()
             if reply.ok and summary is not None:
                 self._summary = summary
-                screen = after(summary)
+                working = _working(summary)
+                screen = _noted(_STILL, after(summary)) if working else after(summary)
+            elif reply.late:
+                working = True
+                screen = f"{ui.title(ICON, TITLE)}\n{_STILL}", self._back_rows()
             else:
                 screen = self._problem(reply, failed)
         except Exception:
@@ -246,6 +263,24 @@ class AiControlPlugin(Plugin):
             with self._lock:
                 self._busy = False
         self._show(chat_id, message_id, *screen)
+        if working:
+            self._follow(chat_id, message_id, after, tap)
+
+    def _follow(self, chat_id: int, message_id: int, after: Callable[[McSummary], Screen],
+                tap: int) -> None:
+        """Wait for a slow action to end and show how it ended in the same message."""
+        for _ in range(_FOLLOW_TIMES):
+            self._pause(_FOLLOW_EVERY_S)
+            if tap != self._taps:
+                return
+            reply, summary = self._read_summary()
+            if reply.ok and summary is not None and not _working(summary):
+                screen = self._safe(lambda: after(summary))
+                break
+        else:
+            screen = f"{ui.title(ICON, TITLE)}\n{_GAVE_UP}", self._back_rows()
+        if tap == self._taps:
+            self._show(chat_id, message_id, *screen)
 
     def _service(self, agent: PcAgent, chat_id: int, message_id: int, arg: str,
                  ack: Callable[[str], None]) -> None:
@@ -436,7 +471,7 @@ class AiControlPlugin(Plugin):
         loaded = _loaded(s)
         lines = [head]
         lines += [ui.item(f"Loaded: {m.name}", *_model_bits(m))
-                  for m in s.models] or ["Loaded: none"]
+                  for m in s.models] or [f"Loaded: {_none(s, 'models')}"]
         lines += ["", "Installed"] if models.models else ["", "Installed: none reported"]
         lines += [ui.item(f"{'🟢' if m.key in loaded else '⚪'} {m.key}", _gb(m.size_mb))
                   for m in models.models]
@@ -500,7 +535,8 @@ class AiControlPlugin(Plugin):
         shareable = [g for g in s.pages if page_slug(g.id) and g.tailscale_url]
         gen = self._remember("pages", tuple(page_slug(g.id) for g in shareable))
         lines = [ui.title(ICON, TITLE, "pages")]
-        lines += _page_lines(s.pages) or ["No pages reported."]
+        lines += _page_lines(s.pages) or [
+            "The PC could not read its pages." if "pages" in s.unknown else "No pages reported."]
         lines += _last_lines(s)
         rows = []
         for i, page in enumerate(shareable):
@@ -522,7 +558,24 @@ def _shown(s: McSummary | None) -> list[McService]:
 
 
 def _loaded(s: McSummary | None) -> set[str]:
-    return {m.name for m in (s.models if s else ())}
+    return {n for m in (s.models if s else ()) for n in (m.name, m.key) if n}
+
+
+def _working(s: McSummary) -> bool:
+    return s.last_action is not None and s.last_action.state == "running"
+
+
+def _noted(note: str, screen: Screen) -> Screen:
+    return f"{note}\n\n{screen[0]}", screen[1]
+
+
+def _none(s: McSummary, what: str) -> str:
+    """An empty list: really none, or the PC could not read it."""
+    return "not known" if what in s.unknown else "none"
+
+
+def _dot(running: bool | None) -> str:
+    return "❔" if running is None else "🟢" if running else "⚪"
 
 
 def _gb(mb: int | None) -> str:
@@ -537,9 +590,14 @@ def _hhmm(value: str) -> str:
 def _page_lines(pages: tuple[McPage, ...]) -> list[str]:
     out = []
     for g in pages:
-        icon = "🟢" if g.opens else "🟡" if g.available else "⚪"
+        icon = "🟢" if g.opens else "🟡" if g.available else _dot(g.available)
         if g.opens:
             state = ("open", "shared on Tailscale")
+        elif g.available is None or g.tailscale_shared is None:
+            state = ({None: "not known if it runs", True: "open",
+                      False: "not running"}[g.available],
+                     {None: "not known if it is shared", True: "shared on Tailscale",
+                      False: "not shared"}[g.tailscale_shared])
         elif g.available:
             state = ("open", "not shared — the link won't open")
         elif g.tailscale_shared:
@@ -588,7 +646,7 @@ def summary_text(s: McSummary, *, pages: bool = True, game_mode: bool | None = N
     if memory:
         lines.append(" · ".join(memory))
     if not s.models:
-        lines.append("Model loaded: none")
+        lines.append(f"Model loaded: {_none(s, 'models')}")
     for m in s.models:
         lines.append(ui.item(f"Model loaded: {m.name}", *_model_bits(m)))
     lines.append(f"Game: {s.game or 'none'}")
@@ -597,12 +655,17 @@ def summary_text(s: McSummary, *, pages: bool = True, game_mode: bool | None = N
                      else "Game mode: off")
 
     services = _shown(s)
-    lines += ["", "Services"] if services else ["", "Services: none reported"]
-    lines += [ui.item(f"{'🟢' if v.running else '⚪'} {v.name}", v.model) for v in services]
+    lines += ["", "Services"] if services else [
+        "", "Services: not known" if "services" in s.unknown else "Services: none reported"]
+    lines += [ui.item(f"{_dot(v.running)} {v.name}",
+                      "not known if it runs" if v.running is None else "", v.model)
+              for v in services]
 
     if pages and s.pages:
         lines += ["", "Pages", *_page_lines(s.pages)]
     elif s.pages:
         shared = sum(1 for g in s.pages if g.tailscale_shared)
         lines += ["", f"Pages: {len(s.pages)} · {shared} shared on Tailscale"]
+    elif "pages" in s.unknown:
+        lines += ["", "Pages: not known"]
     return "\n".join(lines + _last_lines(s))

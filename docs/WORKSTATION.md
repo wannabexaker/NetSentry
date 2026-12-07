@@ -199,6 +199,10 @@ devices on your tailnet can open it). A link opens only while the page is up
 - Every action first shows `⏳ <what>…` in the same message, then the screen it
   belongs to, with the Last action line. One action at a time; a second tap
   meanwhile is answered "Still busy".
+- An action that takes longer than the PC waits shows `⏳ Still working on the
+  PC.` The message changes again when it ends (NetSentry looks every 30 s, for up
+  to 8 minutes), unless you tap something else meanwhile.
+- ❔ and "not known" mean that the PC could not read it, not that it is off.
 - Buttons for models, agents and pages point into the list that was on the
   screen. If that list changed on the PC (or NetSentry restarted), the tap does
   nothing but show the list again — `ℹ️ The list changed — nothing was done.`

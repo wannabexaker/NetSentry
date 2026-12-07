@@ -112,9 +112,10 @@ def fmt_day(when: datetime, now: datetime | None = None) -> str:
 
 
 def parse_when(value: Any) -> datetime | None:
-    """A datetime from an ISO string / epoch seconds / datetime, or None."""
+    """A local datetime (no zone) from an ISO string / epoch seconds / datetime, or
+    None. A time that names its zone is converted to this machine's."""
     if isinstance(value, datetime):
-        return value
+        return _local(value)
     if isinstance(value, (int, float)) and value > 0:
         try:
             return datetime.fromtimestamp(value)
@@ -122,11 +123,14 @@ def parse_when(value: Any) -> datetime | None:
             return None
     if isinstance(value, str) and value.strip():
         try:
-            return datetime.fromisoformat(value.strip().replace("Z", "+00:00")) \
-                .replace(tzinfo=None)
-        except ValueError:
+            return _local(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
+        except (OverflowError, OSError, ValueError):
             return None
     return None
+
+
+def _local(when: datetime) -> datetime:
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 def when_text(value: Any, now: datetime | None = None, *, default: str = "") -> str:

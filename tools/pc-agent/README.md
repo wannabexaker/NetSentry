@@ -24,8 +24,9 @@ No shell, no file copy, no other port forward.
 | `shutdown` / `restart` | Happens in 15 s | `{"ok":true,"in_seconds":15}` |
 | `cancel` | Aborts a pending shutdown/restart | `{"ok":true}` |
 
-In the `mc …` actions a service matches `[a-z0-9_-]{1,32}` and a model key
-`[a-z0-9._-]{1,80}`, and both are only compared against the lists AI Mission
+In the `mc …` actions a service matches `[a-z0-9_-]{1,32}`. A model key is up to
+120 letters, digits and `. _ / @ -` (`qwen/qwen3-8b@q4_k_m`), without `..` and not
+starting with `-` or `/`. Both are only compared against the lists AI Mission
 Control itself produces (`Get-ShownServices`, `Get-ModelCatalogCached`); what is
 handed on comes from those lists, never from the request. An unknown name is
 refused like any other action (exit 64). A failed action still answers with the

@@ -363,9 +363,10 @@ class WorkstationPlugin(Plugin):
         if st.services:
             lines.append("")
             for s in st.services:
-                state = "running" if s.running else "stopped"
+                state = ("not known if it runs" if s.running is None
+                         else "running" if s.running else "stopped")
                 ram = ui.size(s.ram_mb * 1024 * 1024) + " RAM" if s.ram_mb else ""
-                lines.append(ui.item(f"{'🟢' if s.running else '⚪'} {s.name}", state,
+                lines.append(ui.item(f"{'❔' if s.running is None else '🟢' if s.running else '⚪'} {s.name}", state,
                                      s.model or "", ram if s.running else ""))
         rows: list = []
         rows.append(ui.url_row(*[(f"💬 Open {s.name}"[:28], self._links.get(s.id, ""))
@@ -402,11 +403,14 @@ class WorkstationPlugin(Plugin):
         if st.game_running is not None:
             out.append("🕹 A game is running" if st.game_running else "🕹 No game running")
         out.append(ui.item("🤖 Model loaded", ", ".join(st.models)) if st.models
-                   else "🤖 No model loaded")
+                   else "🤖 Model loaded: not known" if st.error else "🤖 No model loaded")
         return out
 
     def _start_note(self, service_id: str, reply: AgentReply) -> str:
         label = self._name(service_id)
+        if reply.late:
+            return (f"{ui.WORKING} {label} is taking long — the PC may still be starting it. "
+                    "Tap Refresh in a minute.")
         if reply.outcome == OFF:
             return f"{ui.FAILED} {label} was NOT started — {self._label} stopped answering."
         if reply.outcome == FAULT:

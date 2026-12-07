@@ -215,12 +215,12 @@ if ($action -cmatch '^share ([a-z0-9-]{1,40}) (on|off)$') {
             if ($id) { $Mc = @{ Kind = (Get-Culture).TextInfo.ToTitleCase($Matches[2]); Target = $id; Value = '' } }
         } elseif ($action -cmatch '^mc all (start|stop)$') {
             $Mc = @{ Kind = $(if ($Matches[1] -eq 'start') { 'StartAll' } else { 'StopAll' }); Target = ''; Value = '' }
-        } elseif ($action -cmatch '^mc load ([a-z0-9._-]{1,80})$') {
+        } elseif ($action -cmatch '^mc load ((?!\S*\.\.)[A-Za-z0-9._@][A-Za-z0-9._/@-]{0,119})$') {
             $key = Find-McModel $Matches[1]
             if ($key) { $Mc = @{ Kind = 'Load'; Target = $key; Value = '' } }
         } elseif ($action -ceq 'mc unload') {
             $Mc = @{ Kind = 'Unload'; Target = ''; Value = '' }
-        } elseif ($action -cmatch '^mc use ([a-z0-9_-]{1,32}) ([a-z0-9._-]{1,80})$') {
+        } elseif ($action -cmatch '^mc use ([a-z0-9_-]{1,32}) ((?!\S*\.\.)[A-Za-z0-9._@][A-Za-z0-9._/@-]{0,119})$') {
             $id = Find-McService $Matches[1]; $key = Find-McModel $Matches[2]
             if ($id -and $key -and $id -ne 'lmstudio') { $Mc = @{ Kind = 'SwitchModel'; Target = $id; Value = $key } }
         } elseif ($action -cmatch '^mc game (on|off)$') {

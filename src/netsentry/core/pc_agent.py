@@ -42,11 +42,13 @@ _FIXED_ACTIONS = ("status", "summary", "free-vram") + POWER_ACTIONS
 DEFAULT_SERVICES = ("lmstudio", "hermes", "openclaw")
 
 # How long each action may take on the PC (seconds, after connecting). The
-# ``mc`` verbs may load a model (30–90 s on the PC) before they answer;
+# ``mc`` verbs may load a model before they answer: the agent itself waits up to
+# 180 s and then answers "still running", so NetSentry waits a little longer.
 # ``mc models`` only reads.
 _TIMEOUTS = {"status": 30, "summary": 20, "share": 45, "free-vram": 60, "sleep": 20, "hibernate": 20,
              "shutdown": 30, "restart": 30, "cancel": 30, "start": 150, "stop": 60,
-             "mc": 150, "mc models": 20}
+             "mc": 210, "mc models": 20}
+_MAY_STILL_WORK = ("mc", "start")     # go on on the PC when nobody waits any more
 
 _SERVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # ``share <page> on|off``: a page of AI Mission Control shared over Tailscale
@@ -57,14 +59,16 @@ _SHARE_RE = re.compile(r"^share ([a-z0-9-]{1,40}) (on|off)$")
 # AI Mission Control's own controls (``mc …``) — the same patterns as the agent
 # on the PC, which also compares every name against AI Mission Control's lists.
 MC_SERVICE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
-MC_MODEL_RE = re.compile(r"^[a-z0-9._-]{1,80}$")
+_MODEL_KEY = r"(?!\S*\.\.)[A-Za-z0-9._@][A-Za-z0-9._/@-]{0,119}"      # qwen/qwen3-8b@q4_k_m
+_MAX_KEY = 120
+MC_MODEL_RE = re.compile(rf"^{_MODEL_KEY}$")
 MC_MODELS = "mc models"
 _MC_RES = (
     re.compile(r"^mc svc [a-z0-9_-]{1,32} (start|stop|restart)$"),
     re.compile(r"^mc all (start|stop)$"),
-    re.compile(r"^mc load [a-z0-9._-]{1,80}$"),
+    re.compile(rf"^mc load {_MODEL_KEY}$"),
     re.compile(r"^mc unload$"),
-    re.compile(r"^mc use [a-z0-9_-]{1,32} [a-z0-9._-]{1,80}$"),
+    re.compile(rf"^mc use [a-z0-9_-]{{1,32}} {_MODEL_KEY}$"),
     re.compile(r"^mc game (on|off)$"),
     re.compile(r"^mc (open|close) [a-z0-9_-]{1,32}$"),
     re.compile(r"^mc models$"),
@@ -107,6 +111,7 @@ class AgentReply:
     data: dict[str, Any] = field(default_factory=dict)
     detail: str = ""                 # for the log and /health, never raw stderr in chat
     dropped: bool = False            # sleep/hibernate: the connection went with the PC
+    late: bool = False               # no answer in time, but the PC may still be doing it
 
     @property
     def ok(self) -> bool:
@@ -127,7 +132,7 @@ class GpuInfo:
 class ServiceInfo:
     id: str
     name: str
-    running: bool
+    running: bool | None             # None = the PC could not tell
     ram_mb: int | None
     model: str | None
 
@@ -157,6 +162,10 @@ def _int(value: Any) -> int | None:
     if isinstance(value, (int, float)):
         return int(value)
     return None
+
+
+def _yes_no(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _str_list(value: Any) -> tuple[str, ...]:
@@ -189,7 +198,7 @@ def parse_status(data: dict[str, Any]) -> PcStatus:
             continue
         model = s.get("model")
         services.append(ServiceInfo(
-            id=s["id"], name=str(s.get("name") or s["id"]), running=s.get("running") is True,
+            id=s["id"], name=str(s.get("name") or s["id"]), running=_yes_no(s.get("running")),
             ram_mb=_int(s.get("ram_mb")),
             model=str(model).strip() if isinstance(model, str) and model.strip() else None))
     game = data.get("game_running")
@@ -228,7 +237,7 @@ class McModel:
 class McService:
     id: str
     name: str
-    running: bool
+    running: bool | None             # None = the PC could not tell
     remote: bool                     # not on the PC (NetSentry itself)
     port: int | None
     model: str
@@ -240,9 +249,9 @@ class McPage:
     name: str
     label: str
     port: int | None
-    available: bool                  # something answers behind it on the PC
+    available: bool | None           # something answers behind it on the PC; None = not known
     local_url: str
-    tailscale_shared: bool
+    tailscale_shared: bool | None    # None = not known
     tailscale_url: str
     reach: str
     sign: str
@@ -250,7 +259,7 @@ class McPage:
     @property
     def opens(self) -> bool:
         """The Tailscale link opens from the owner's phone right now."""
-        return self.available and self.tailscale_shared and bool(self.tailscale_url)
+        return bool(self.available and self.tailscale_shared and self.tailscale_url)
 
 
 @dataclass(frozen=True)
@@ -276,6 +285,7 @@ class McSummary:
     pages: tuple[McPage, ...]
     last_action: McLastAction | None
     game_auto_free: bool | None = None   # game mode (AI Mission Control 0.5.1+; None = not said)
+    unknown: frozenset[str] = frozenset()    # of "models", "services", "pages": could not be read
 
     @property
     def usable(self) -> bool:
@@ -321,29 +331,30 @@ def parse_summary(data: Any) -> McSummary:
     """A :class:`McSummary` from AI Mission Control's ``summary`` JSON.
 
     The PC side only ever adds fields, so unknown ones are ignored; missing,
-    null or oddly typed ones become None/empty. Never raises."""
+    null or oddly typed ones become None/empty. A list that is null could not
+    be read on the PC, which is not "none": ``unknown`` names it. Never raises."""
     data = data if isinstance(data, dict) else {}
-    models = tuple(McModel(name=_text(m.get("Name")), context=_whole(m.get("Context")),
+    models = tuple(McModel(name=_text(m.get("Name"), _MAX_KEY), context=_whole(m.get("Context")),
                            processor=_text(m.get("Processor"), 40),
-                           key=_text(m.get("Key")), placement=_text(m.get("Placement"), 20))
+                           key=_text(m.get("Key"), _MAX_KEY), placement=_text(m.get("Placement"), 20))
                    for m in _records(data.get("Models")) if _text(m.get("Name")))
     services = []
     for s in _records(data.get("Services")):
         sid = _text(s.get("Id"), 40)
         if sid:
             services.append(McService(
-                id=sid, name=_text(s.get("Name"), 40) or sid, running=s.get("Running") is True,
+                id=sid, name=_text(s.get("Name"), 40) or sid, running=_yes_no(s.get("Running")),
                 remote=s.get("Remote") is True, port=_whole(s.get("Port")),
-                model=_text(s.get("Model"))))
+                model=_text(s.get("Model"), _MAX_KEY)))
     pages = []
     for g in _records(data.get("Pages")):
         name = _text(g.get("Name"), 40)
         if name:
             pages.append(McPage(
                 id=_text(g.get("Id")), name=name, label=_text(g.get("Label"), 40),
-                port=_whole(g.get("Port")), available=g.get("Available") is True,
+                port=_whole(g.get("Port")), available=_yes_no(g.get("Available")),
                 local_url=_url(g.get("LocalUrl")),
-                tailscale_shared=g.get("TailscaleShared") is True,
+                tailscale_shared=_yes_no(g.get("TailscaleShared")),
                 tailscale_url=_url(g.get("TailscaleUrl")), reach=_text(g.get("Reach"), 20),
                 sign=_text(g.get("Sign"))))
     raw_last = data.get("LastAction")
@@ -362,8 +373,9 @@ def parse_summary(data: Any) -> McSummary:
         ram_free_percent=_number(data.get("RamFreePercent")),
         ram_free_mb=_whole(data.get("RamFreeMB")), ram_total_mb=_whole(data.get("RamTotalMB")),
         models=models, services=tuple(services), pages=tuple(pages), last_action=last,
-        game_auto_free=data.get("GameAutoFree") if isinstance(data.get("GameAutoFree"), bool)
-        else None)
+        game_auto_free=_yes_no(data.get("GameAutoFree")),
+        unknown=frozenset(k.lower() for k in ("Models", "Services", "Pages")
+                          if k in data and data[k] is None))
 
 
 @dataclass(frozen=True)
@@ -392,7 +404,7 @@ def _keys(value: Any) -> tuple[str, ...]:
         value = [value]
     if not isinstance(value, list):
         return ()
-    keys = (_text(v) for v in value[:_MAX_MODELS] if isinstance(v, str))
+    keys = (_text(v, _MAX_KEY + 1) for v in value[:_MAX_MODELS] if isinstance(v, str))
     return tuple(dict.fromkeys(k for k in keys if MC_MODEL_RE.fullmatch(k)))
 
 
@@ -408,7 +420,7 @@ def parse_models(data: Any) -> McModels:
     for m in raw[:_MAX_MODELS] if isinstance(raw, list) else []:
         if not isinstance(m, dict):
             continue
-        key = _text(m.get("Key"))
+        key = _text(m.get("Key"), _MAX_KEY + 1)      # too long: left out, never cut short
         if MC_MODEL_RE.fullmatch(key) and key not in models:
             models[key] = McCatalogModel(key=key, size_mb=_whole(m.get("SizeMB")))
     raw_agents = data.get("Agents")
@@ -582,7 +594,8 @@ class PcAgent:
             if verb in _DROPS_CONNECTION:
                 return AgentReply(OK, {"ok": True}, "the PC went to sleep under the connection",
                                   dropped=True)
-            return AgentReply(OFF, detail=f"no answer within {timeout} s")
+            return AgentReply(OFF, detail=f"no answer within {timeout} s",
+                              late=verb in _MAY_STILL_WORK and action != MC_MODELS)
         except OSError as e:
             log.error("PC agent: could not start ssh: %s", e)
             return AgentReply(FAULT, detail=_NO_SSH)

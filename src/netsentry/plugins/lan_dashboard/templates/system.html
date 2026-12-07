@@ -131,7 +131,7 @@ function renderPc(pc){
   if(pc.game_running!=null) box.appendChild(reading("Game", pc.game_running?"running":"none"));
   box.appendChild(reading("Model", (pc.models||[]).join(", ")||"none loaded"));
   (pc.services||[]).forEach(s=>{
-    const chip=el("span","pill "+(s.running?"pill--secure":""), s.name+(s.running?"":" · stopped"));
+    const chip=el("span","pill "+(s.running?"pill--secure":""), s.name+(s.running?"":s.running===false?" · stopped":" · not known"));
     if(s.model) chip.title=s.model; svc.appendChild(chip);
   });
 }

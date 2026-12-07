@@ -2,6 +2,23 @@
 
 All notable changes to NetSentry.
 
+## [0.45.1] — 2026-12-07
+
+### Fixed
+
+- **`/aicontrol` left out models** whose name has a `/`, `@` or capital letter
+  (`qwen/qwen3-8b`). Loading one also needs the new `tools/pc-agent/pc-agent.ps1`
+  on the PC; with the old one the PC refuses it and nothing changes.
+- **A slow action no longer looks like a failure.** When the PC needs longer than
+  it waits, the message says it is still working and changes once more when it
+  ends. NetSentry now waits longer than the PC does.
+- **"Not known" instead of "stopped" or "none"** on `/aicontrol`, `/pc` and the
+  dashboard when the PC could not read a service, its pages or its models.
+- **Times that name their time zone** are shown in local time; the zone used to
+  be dropped, so a UTC time was off by hours.
+- **Self-backup**: a JSON file that is rewritten without pause is saved as its last
+  complete version, never half-written.
+
 ## [0.45.0] — 2026-12-07
 
 ### Added
