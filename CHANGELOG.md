@@ -2,6 +2,16 @@
 
 All notable changes to NetSentry.
 
+## [0.44.0] — 2026-12-07
+
+### Added
+
+- **`/internet` groups**: with 7 devices or more the list folds into cameras,
+  plugs, hubs & alarm, lights, heating & cooling and other. A tap opens a group
+  in place and shows the address beside each name, so similar plugs can be told
+  apart. The group follows from the device's name. Same on the dashboard's
+  Smart home page.
+
 ## [0.43.1] — 2026-12-07
 
 ### Fixed

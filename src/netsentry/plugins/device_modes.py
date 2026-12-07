@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import ipaddress
 import secrets
+import re
 import threading
 import time
 from datetime import datetime
@@ -98,6 +99,29 @@ FIRST_LOOK_BACK_S = 600
 ADDRESSES_MAX_AGE_S = 60
 TEXT_WAIT_S = 600
 LIST_BUTTONS = 40
+GROUP_FROM = 7                  # fewer devices than this: one flat list
+# (key, label, words in the device's name or host name) — the first match wins.
+# A word starting with "=" must stand alone ("ac" is also inside "space").
+GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("cam", "📷 Cameras", ("camera", "=cam", "doorbell", "κάμερα", "καμερα")),
+    ("plug", "🔌 Plugs", ("plug", "socket", "outlet", "πρίζα", "πριζα")),
+    ("hub", "📡 Hubs & alarm", ("gateway", "=hub", "alarm", "sensor", "siren", "συναγερμ")),
+    ("light", "💡 Lights", ("light", "=led", "bulb", "lamp", "strip", "φως", "φώτα", "φωτα",
+                            "λάμπα", "λαμπα")),
+    ("air", "🌡 Heating & cooling", ("conditioner", "=ac", "heater", "=fan", "thermostat",
+                                     "purifier", "humidifier", "κλιματ", "θερμ")),
+    ("rest", "📦 Other", ()),
+)
+
+
+def group_of(*names: str) -> str:
+    """The `/internet` group for a device, from what it is called."""
+    text = " ".join(n for n in names if n).lower()
+    words = set(re.findall(r"[^\W_]+", text))
+    for key, _label, hints in GROUPS:
+        if any(h[1:] in words if h.startswith("=") else h in text for h in hints):
+            return key
+    return "rest"
 SUGGESTIONS = 8
 
 
@@ -528,7 +552,7 @@ class DeviceModesPlugin(Plugin):
     def on_callback(self, data: str, chat_id: int, message_id: int,
                     callback_id: str) -> None:
         # device_modes:<verb>[:<a>[:<b>]]
-        #   l list | L list as a new message | q quarantine-new switch | d:<id> device
+        #   l list | g:<group> list with that group open | L list as a new message | q quarantine-new switch | d:<id> device
         #   m:<id>:<h|f|q|o|1|D> mode / timed online | a:<id> allow-list
         #   +:<id>:<entry> add | x:<id>:<entry> remove | t:<id> type an entry
         #   al:<token>:<i> allow from an alert | ig:<token> ignore an alert
@@ -553,6 +577,9 @@ class DeviceModesPlugin(Plugin):
             self.set_quarantine_new(on)
             ack("Quarantine for new devices " + ("on" if on else "off"))
             self._render(chat_id, message_id, *self.list_screen())
+        elif verb == "g":
+            ack()
+            self._render(chat_id, message_id, *self.list_screen(a))
         elif verb == "L":
             ack()
             self._render(chat_id, None, *self.list_screen())
@@ -702,7 +729,7 @@ class DeviceModesPlugin(Plugin):
             out.append({"mac": m, "name": self._name(m), "ip": addresses.get(m, ("", ""))[0],
                         "mode": str(rec.get("mode") or ONLINE),
                         "online_until": until if until > now else None,
-                        "allow": len(rec.get("allow") or [])})
+                        "allow": len(rec.get("allow") or []), "group": self._group(m)})
         return out
 
     def api_meta(self) -> dict[str, Any]:
@@ -711,9 +738,38 @@ class DeviceModesPlugin(Plugin):
             on = self._quarantine_on(self._load())
         return {"networks": [str(n) for n in self._networks], "quarantine_new": on,
                 "labels": dict(LABELS), "meaning": dict(MEANING),
+                "groups": [[key, label] for key, label, _ in GROUPS], "group_from": GROUP_FROM,
                 "timed": {"1h": TIMED_KEYS["1"], "1d": TIMED_KEYS["D"]}}
 
-    def list_screen(self) -> tuple[str, list]:
+    def _group(self, mac: str) -> str:
+        return group_of(self._tag(mac) or "", self._addr.get(mac, ("", ""))[1])
+
+    def _list_rows(self, macs: list[str], devices: dict, opened: str) -> list:
+        """One button per device; with many devices, one per group that opens in
+        place, with the address beside each name to tell similar ones apart."""
+        def row(m: str, text: str) -> list:
+            return [ui.button(f"{self._icon(devices.get(m))} {text}"[:60],
+                              f"{self.ctx.name}:d:{mac_id(m)}")]
+
+        if len(macs) < GROUP_FROM:
+            return [row(m, self._name(m)) for m in macs]
+        rows: list = []
+        for key, label, _ in GROUPS:
+            inside = [m for m in macs if self._group(m) == key]
+            if not inside:
+                continue
+            limited = sum(1 for m in inside
+                          if (devices.get(m) or {}).get("mode", ONLINE) != ONLINE)
+            head = f"{label} ({len(inside)})" + (f" · {limited} limited" if limited else "")
+            if key != opened:
+                rows.append([ui.button(f"▸ {head}", f"{self.ctx.name}:g:{key}")])
+                continue
+            rows.append([ui.button(f"▾ {head}", f"{self.ctx.name}:l")])
+            rows += [row(m, " · ".join(x for x in (
+                self._name(m)[:38], self._addr.get(m, ("", ""))[0]) if x)) for m in inside]
+        return rows
+
+    def list_screen(self, opened: str = "") -> tuple[str, list]:
         with self._lock:
             st = self._load()
         devices = st.get("devices") or {}
@@ -729,16 +785,16 @@ class DeviceModesPlugin(Plugin):
         on = self._quarantine_on(st)
         out.append("New devices: " + ("kept offline until you allow them."
                                       if on else "get full internet."))
-        rows: list = []
-        for m in macs[:LIST_BUTTONS]:
-            rows.append([ui.button(f"{self._icon(devices.get(m))} {self._name(m)}"[:60],
-                                   f"{self.ctx.name}:d:{mac_id(m)}")])
+        if len(macs) >= GROUP_FROM:
+            out.append("Tap a group to open it.")
+        rows = self._list_rows(macs[:LIST_BUTTONS], devices, opened)
         rest = ui.more(min(len(macs), LIST_BUTTONS), len(macs))
         if rest:
             out.append(rest)
         rows.append([ui.button(f"🆕 Quarantine new devices: {'ON' if on else 'OFF'}",
                                f"{self.ctx.name}:q")])
-        rows.append([ui.refresh_button(f"{self.ctx.name}:l")])
+        rows.append([ui.refresh_button(f"{self.ctx.name}:g:{opened}" if opened
+                                       else f"{self.ctx.name}:l")])
         rows.append(self._nav(None))
         return "\n".join(out), rows
 
@@ -772,7 +828,7 @@ class DeviceModesPlugin(Plugin):
             [opt("🌐 Online always", "o", mode == ONLINE),
              opt("🚫 Quarantine", "q", mode == "quarantine")],
             [ui.button("✏️ Allow-list", f"{self.ctx.name}:a:{mid}")],
-            self._nav(f"{self.ctx.name}:l"),
+            self._nav(f"{self.ctx.name}:g:{self._group(mac)}"),
         ]
         return "\n".join(out), rows
 

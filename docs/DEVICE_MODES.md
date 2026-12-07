@@ -34,6 +34,11 @@ vendor cloud that is already up would simply carry on.
 - `/internet` lists the devices on `networks` (DHCP leases, then ARP), plus any
   device that has a mode, with its mode icon. Names: your `/lan` name, else the
   device's own host name, else its MAC.
+- With 7 devices or more the list is folded into groups (cameras, plugs, hubs
+  & alarm, lights, heating & cooling, other). Tap a group to open it, again to
+  close it; inside, each name has its address. The group follows from the
+  name, so renaming a device in `/lan` can move it. The dashboard's Smart home
+  page folds the same way.
 - Tap a device: what it can reach now, since when and who changed it, and one
   button per mode (the current one is marked ▸).
 - `✏️ Allow-list`: the entries with a ❌ each, and up to 8 suggestions with ➕ —

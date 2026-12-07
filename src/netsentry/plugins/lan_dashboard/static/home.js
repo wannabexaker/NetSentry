@@ -321,6 +321,22 @@
   const MODES = [["home", "🏠 Home only"], ["filtered", "🎯 Filtered"], ["quarantine", "🚫 Quarantine"],
                  ["online", "🌐 Online"], ["1h", "🌐 1 h"], ["1d", "🌐 1 day"]];
   const ICON = { online: "🌐", home: "🏠", filtered: "🎯", quarantine: "🚫" };
+  const openGroups = new Set();                 // stays open across the refresh
+  function groupBoxes(d, box) {                 // group key -> where its devices go
+    const all = d.devices || [], into = {};
+    if (!d.groups || all.length < (d.group_from || 0)) { return into; }
+    d.groups.forEach(function (g) {
+      const inside = all.filter(function (x) { return x.group === g[0]; });
+      if (!inside.length) { return; }
+      const limited = inside.filter(function (x) { return x.mode !== "online"; }).length;
+      const det = el("details", "hm-group");
+      det.open = openGroups.has(g[0]);
+      det.addEventListener("toggle", function () { openGroups[det.open ? "add" : "delete"](g[0]); });
+      det.appendChild(el("summary", null, g[1] + " (" + inside.length + ")" + (limited ? " · " + limited + " limited" : "")));
+      box.appendChild(det); into[g[0]] = det;
+    });
+    return into;
+  }
   async function loadInternet() {
     let d;
     try { d = await NS.getJSON("/api/home/internet"); }
@@ -330,6 +346,7 @@
       + " · new devices " + (d.quarantine_new ? "kept offline until allowed" : "get full internet");
     const box = $("#inList"); box.replaceChildren();
     if (!(d.devices || []).length) { box.appendChild(el("p", "muted small", "No devices to show (set device_modes.networks).")); }
+    const groups = groupBoxes(d, box);
     (d.devices || []).forEach(function (dev) {
       const row = el("div", "hm-dev"), who = el("div", "who");
       const timed = dev.online_until ? "⏱ online until " + NS.absolute(dev.online_until) + ", then " : "";
@@ -345,7 +362,7 @@
         b.addEventListener("click", function () { setMode(dev, m[0]); });
         modes.appendChild(b);
       });
-      row.appendChild(modes); box.appendChild(row);
+      row.appendChild(modes); (groups[dev.group] || box).appendChild(row);
     });
   }
   async function setMode(dev, mode) {

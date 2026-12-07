@@ -135,6 +135,10 @@ html[data-theme="light"] {
 .hm-dev:last-child { border-bottom: 0; }
 .hm-dev .who { flex: 1 1 200px; min-width: 0; }
 .hm-dev .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-group { border-bottom: 1px solid var(--border); }
+.hm-group:last-child { border-bottom: 0; }
+.hm-group > summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
+.hm-group > .hm-dev { margin-left: 16px; }
 .hm-modes { display: flex; flex-wrap: wrap; gap: 4px; }
 .hm-modes .btn { min-height: 30px; padding: 4px 9px; font-size: 12px; }
 

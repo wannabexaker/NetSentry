@@ -903,8 +903,42 @@ def test_the_dashboard_gets_the_same_list_as_data(env: Env) -> None:
 
     assert [d["mac"] for d in devices] == [PLUG, AC]          # a mode first, then by name
     assert devices[0] == {"mac": PLUG, "name": "plug-1", "ip": "10.0.0.6",
-                          "mode": "quarantine", "online_until": None, "allow": 0}
+                          "mode": "quarantine", "online_until": None, "allow": 0,
+                          "group": "plug"}
     assert devices[1]["name"] == "Kitchen AC" and devices[1]["mode"] == "online"
     assert "2 devices" in text
     meta = env.plugin.api_meta()
     assert meta["timed"] == {"1h": 3600, "1d": 86400} and meta["quarantine_new"] is False
+
+
+def test_devices_are_grouped_by_what_they_are_called() -> None:
+    from netsentry.plugins.device_modes import group_of
+    for name, group in (("ShellyPlug", "plug"), ("Wifi Plug Solar", "plug"),
+                        ("Kitchen Camera", "cam"), ("Led Top", "light"),
+                        ("TCL air conditioner", "air"), ("maker-heater-mc2a", "air"),
+                        ("Smart Hub (alarm)", "hub"), ("Gateway 3", "hub"),
+                        ("Pet Fountain", "rest"), ("Space", "rest"), ("", "rest")):
+        assert group_of(name) == group, name
+
+
+def test_a_long_list_opens_group_by_group(env: Env) -> None:
+    env.router.leases += [DhcpLease(f"AA:BB:CC:00:01:0{i}", f"10.0.0.2{i}", name)
+                          for i, name in enumerate(("plug-2", "plug-3", "cam-1", "led-1", "x"))]
+    env.plugin.set_mode(PLUG, "home")
+
+    _, buttons = env.press("l")
+    assert _texts(buttons)[:5] == ["▸ 📷 Cameras (1)", "▸ 🔌 Plugs (3) · 1 limited",
+                                   "▸ 💡 Lights (1)", "▸ 🌡 Heating & cooling (1)",
+                                   "▸ 📦 Other (1)"]
+
+    text, buttons = env.press("g:plug")
+    assert "7 devices" in text and "Tap a group" in text
+    assert _texts(buttons)[1:6] == ["▾ 🔌 Plugs (3) · 1 limited", "🏠 plug-1 · 10.0.0.6",
+                                    "🌐 plug-2 · 10.0.0.20", "🌐 plug-3 · 10.0.0.21",
+                                    "▸ 💡 Lights (1)"]
+    assert buttons[1]["callback_data"] == "device_modes:l"          # tap again: closed
+    assert buttons[2]["callback_data"] == "device_modes:d:aabbcc000002"
+
+    _, buttons = env.press("d:aabbcc000002")                        # back to the same group
+    assert "device_modes:g:plug" in [b["callback_data"] for b in buttons]
+    env.press("g:nonsense")                                         # unknown: all closed
