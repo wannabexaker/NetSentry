@@ -366,9 +366,9 @@ def test_how_a_visitor_was_let_in(box: Box) -> None:
 
 # ─── settings ───────────────────────────────────────────────────
 
-SECRET = "0123456789abcdef" * 2                # invented
-CONF = (f"ad.security.permission_profiles._unattended_access.pwd={SECRET}\n"
-        f"ad.security.permission_profiles._unattended_access.salt={SECRET}\n"
+INVENTED = "ab" * 16
+CONF = (f"ad.security.permission_profiles._unattended_access.pwd={INVENTED}\n"
+        f"ad.security.permission_profiles._unattended_access.salt={INVENTED}\n"
         "ad.security.permission_profiles._full_access.pwd=\n"
         "ad.security.interactive_access=2\nad.anynet.direct=false\n"
         f"ad.security.acl_enabled=true\nad.security.acl_list={PHONE};{OTHER}\n")
@@ -386,12 +386,12 @@ def test_settings_are_facts_and_one_fingerprint(box: Box) -> None:
     assert settings["password_profiles"] == ["_unattended_access"]
     assert re.fullmatch(r"[0-9a-f]{64}", settings["fingerprint"])
     raw = json.dumps(first)
-    assert SECRET not in raw and "PRIVATE" not in raw and PHONE not in raw
+    assert INVENTED not in raw and "PRIVATE" not in raw and PHONE not in raw
     assert (box.root / "anydesk.key").stat().st_size == 32
 
     box.conf("system.conf", CONF + "ad.anynet.last_relay=two\n")        # AnyDesk's own rewriting
     assert box.status()["settings"] == settings
-    box.conf("system.conf", CONF.replace(f"pwd={SECRET}", "pwd=ffff"))  # another password
+    box.conf("system.conf", CONF.replace(f"pwd={INVENTED}", "pwd=ffff"))  # another password
     changed = box.status()["settings"]
     assert changed["fingerprint"] != settings["fingerprint"]
     assert {**changed, "fingerprint": 0} == {**settings, "fingerprint": 0}
