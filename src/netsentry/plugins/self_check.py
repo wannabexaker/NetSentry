@@ -56,7 +56,7 @@ from pathlib import Path
 
 from ..core import notify, ui
 from ..core.notify import HEALTH_ALERTED
-from ..core.plugin import HealthCheck, Plugin, ScheduledTask
+from ..core.plugin import Card, HealthCheck, Plugin, ScheduledTask
 
 _ROUTER_CHECK_EVERY_S = 300.0      # four router queries: not on every page refresh
 _TABLES = (("wifi", "WiFi devices"), ("dhcp", "DHCP leases"), ("arp", "ARP entries"))
@@ -135,6 +135,7 @@ class SelfCheckPlugin(Plugin):
         # status.json is changed by the watch job and by plugins that tell us
         # they alerted the owner themselves (different threads).
         self._state_lock = threading.Lock()
+        self._last_checks: tuple[float, list[HealthCheck]] | None = None     # for card()
         if self.ctx.events is not None:
             self.ctx.events.subscribe(HEALTH_ALERTED, self._on_alerted_elsewhere)
 
@@ -174,7 +175,27 @@ class SelfCheckPlugin(Plugin):
         updates = self._updates_check()
         if updates is not None:
             out.append(updates)
+        self._last_checks = (time.time(), out)
         return out
+
+    def card(self) -> Card | None:
+        """From the last round of checks (the watchdog's, at the latest): asking
+        again here could mean asking the router."""
+        title = "Health and last backup"
+        if self._last_checks is None:
+            return Card("health", title, "unknown", "Not checked yet since NetSentry started")
+        when, checks = self._last_checks
+        bad = [c for c in checks if not c.ok]
+        backups = [c for c in checks if c.ok and "backup" in c.name.lower()]
+        lines = tuple((_shown(c.name), c.detail or "needs you") for c in bad) \
+            + tuple((c.name, c.detail) for c in backups)
+        if time.time() - when > 3 * self._interval_min * 60:
+            return Card("health", title, "unknown", "The checks have not run lately", lines, when)
+        if bad:
+            need = "needs" if len(bad) == 1 else "need"
+            return Card("health", title, "attention",
+                        f"{ui.plural(len(bad), 'check')} {need} you", lines, when)
+        return Card("health", title, "ok", f"All {len(checks)} checks OK", lines, when)
 
     def _updates_check(self) -> HealthCheck | None:
         """Pending OS security updates (asked of apt at most every 6 hours)."""

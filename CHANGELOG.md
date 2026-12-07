@@ -2,6 +2,26 @@
 
 All notable changes to NetSentry.
 
+## [0.46.0] — 2026-12-07
+
+### Added
+
+- **Connected apps (`/apps`)**: a program on another of your machines can show
+  NetSentry's cards: health and last backup, open findings, recent alerts,
+  internet and router, energy, smart home. It can only look, and only over
+  Tailscale. Connect with a code and one tap that shows the machine's name; tick
+  what each app may see; pause or remove it at any time, from its next request.
+  Off until set up: `deploy/install-read-service.sh`, guide and contract for app
+  authors in `docs/CONNECTED_APPS.md`.
+- **The read service** (`tools/read-service`, `netsentry-read.service`) answers
+  the apps as its own sandboxed user, on the Tailscale address only. Each request
+  needs the app's token and the machine it was connected from. It cannot read
+  NetSentry's own files and cannot add an app.
+- NetSentry tells you when an app's token is used from another machine, when an
+  app has not been used for 90 days, and pauses all apps after a restore from a
+  backup until you confirm the list. `/health` and `/access` show the service.
+- Plugins can offer a card: `Plugin.card()`.
+
 ## [0.45.1] — 2026-12-07
 
 ### Fixed

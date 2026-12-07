@@ -12,6 +12,8 @@ components.
 - The RouterOS user defines the maximum router impact of a compromised service.
 - The LAN dashboard exposes device metadata to anyone holding a valid session
   cookie and able to reach the bound socket.
+- Connected apps reach only the read service, a separate process and user that
+  can read the exported cards and nothing else of NetSentry.
 - External tools (`git`, `yt-dlp`, `ping`, `vnstat`) are separate processes.
 
 ## Required controls
@@ -76,6 +78,22 @@ Then set `public_base_url: https://<host>.<tailnet>.ts.net`. Restrict network
 access with UFW/Tailscale and avoid public or broad LAN exposure. Use `0.0.0.0`
 only after reviewing the firewall.
 
+### Connected apps
+
+Off until the read service is installed ([CONNECTED_APPS.md](CONNECTED_APPS.md)).
+
+- It listens on the host's Tailscale address only. Do not put `tailscale serve`
+  or another proxy in front of it, and open its port on the Tailscale interface
+  only.
+- An app proves its machine, not itself: tick only the cards that every program
+  of yours on that machine may see.
+- Allow a connection only when you started it and both numbers are the same.
+- Review `/apps` now and then, and always after restoring a whole disk image:
+  an app removed since would be back, and only a restore of NetSentry's own
+  backup is noticed.
+- Keep `/var/lib/netsentry-read` and its two folders as the installer made them;
+  run it again if in doubt.
+
 ### Subprocess inputs
 
 YouTube accepts only full HTTP(S) URLs for `youtube.com` or `youtu.be`. GitHub
@@ -93,7 +111,8 @@ copies, define retention, and do not attach raw files to public issues.
 ## Incident actions
 
 1. Stop the service if router control may be compromised.
-2. Revoke the Telegram token and RouterOS SSH key.
+2. Revoke the Telegram token and RouterOS SSH key. Stop `netsentry-read` and
+   remove the connected apps.
 3. Rotate vault secrets and the vault master key.
 4. Review journald, `alerts.jsonl`, RouterOS logs, and recent configuration.
 5. Restore from a known-good router backup if required.

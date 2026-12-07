@@ -11,6 +11,7 @@ The base class declares the lifecycle:
     plugin.on_event(name, payload) — when another plugin publishes an event
     plugin.scheduled_tasks()   — returns list of (cron, callable) to register
     plugin.health()            — "am I actually working?" for /health + watchdog
+    plugin.card()              — a short summary for connected apps (or None)
 
 A plugin only needs to override the methods it uses.
 """
@@ -79,6 +80,24 @@ class HealthCheck:
     notified: bool = False
 
 
+CARD_STATES = ("ok", "attention", "bad", "unknown")
+
+
+@dataclass(frozen=True)
+class Card:
+    """What a connected app may show about one area (see ``connected_apps``).
+
+    Plain text only; every string is cleaned and cut to the limits of
+    ``netsentry.cards/1`` before it leaves NetSentry.
+    """
+    id: str                                  # stable: apps are allowed cards by id
+    title: str
+    state: str                               # one of CARD_STATES; not known = "unknown"
+    summary: str
+    lines: tuple[tuple[str, str], ...] = ()  # (label, value), most important first
+    updated: float | None = None             # when this was last known to be true
+
+
 class Plugin(ABC):
     """Base class for NetSentry plugins."""
 
@@ -140,3 +159,11 @@ class Plugin(ABC):
         that hasn't succeeded for too long. Must be cheap and never raise.
         """
         return []
+
+    def card(self) -> Card | None:
+        """This plugin's area in short, for apps the owner connected.
+
+        Asked about once a minute: only what is already known here, no network
+        or router call, never raises. None = nothing to show (not configured).
+        """
+        return None

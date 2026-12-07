@@ -10,6 +10,7 @@ from text a user typed.
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import socket
@@ -35,6 +36,17 @@ def tailscale_ipv4(timeout: float = 2.0) -> str | None:
     except Exception:
         pass
     return None
+
+
+def tailscale_status(timeout: float = 3.0) -> dict | None:
+    """``tailscale status --json``: this machine and its peers; None = no answer."""
+    try:
+        result = subprocess.run(  # nosec B603 B607 - fixed argv, no shell
+            ["tailscale", "status", "--json"], capture_output=True, timeout=timeout)
+        data = json.loads(result.stdout) if result.returncode == 0 else None
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def host_name() -> str:

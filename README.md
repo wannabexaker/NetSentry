@@ -55,6 +55,7 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 - Backups of NetSentry's own config, vault and plugin state, weekly and on demand
 - Uptime and version checks of self-hosted web apps through their `/healthz` endpoints
 - Read-only JSON answers (`status`, `findings`, `alerts`, `health`) for another program, over SSH with a key pinned to one script
+- Connected apps: programs on your other Tailscale machines show the cards you ticked, through a separate sandboxed service; connected with a code and one tap, removed with another
 
 ### Extras
 
@@ -79,13 +80,13 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 | `core.config` | YAML loader, placeholder expansion, fail-fast validation |
 | `core.scheduler` | APScheduler wrapper, 5-field cron, owner overrides persisted on disk |
 | `core.events` | In-process pub/sub between plugins |
-| `core.plugin` | Base class: `on_load`, `on_command`, `on_callback`, `on_event`, `scheduled_tasks`, `health` |
+| `core.plugin` | Base class: `on_load`, `on_command`, `on_callback`, `on_event`, `scheduled_tasks`, `health`, `card` |
 | `plugins.telegram_bot` | Long-poll loop, chat whitelist, `setMyCommands` from every plugin's `COMMANDS` |
 | `plugins.threat_detector` | DNS, ARP, exposure and config-drift detectors, threat feeds, findings store and reports |
 | `plugins.wifi_monitor` | Monitor-mode capture; findings handed to `threat_detector` |
 | `plugins.lan_dashboard` | Flask HTTP dashboard |
 | `plugins.locator` | Position estimate and floor-map rendering; sensor firmware in `firmware/locator-sensor/` |
-| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
+| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `connected_apps`, `workstation`, `ai_control`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -203,6 +204,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/health` | `self_check` | NetSentry health checks, problems first |
 | `/sites` | `site_watch` | Web apps up or down, version, response time |
 | `/access` | `access` | How to reach and manage this host; steps to add a computer |
+| `/apps` | `connected_apps` | Connected apps: connect, change what they see, pause, remove ([guide](docs/CONNECTED_APPS.md)) |
 | `/settings` | `settings` | Job schedules and notification mode |
 | `/internet` | `device_modes` | Internet per device: home only, filtered, quarantine, online for a while ([guide](docs/DEVICE_MODES.md)) |
 | `/energy` | `energy` | Smart-plug energy and cost, measure a device, alerts ([guide](docs/ENERGY.md)) |
@@ -223,7 +225,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 
 ```bash
 pip install -e ".[dev]"
-ruff check src tests
+ruff check src tests tools
 pytest -q
 ```
 
@@ -243,12 +245,15 @@ NetSentry/
 │   ├── netsentry.service            — systemd unit template
 │   ├── netsentry-power.path/.service — root helper units for /restart and /maintenance
 │   ├── netsentry-maintenance-helper.sh — fixed-word root helper
+│   ├── netsentry-read.service       — unit of the read service (connected_apps)
+│   ├── install-read-service.sh      — its user, folders, unit and drop-in
 │   └── install.sh                   — bootstrap helper
 ├── docs/                            — install, operations, plugins, security, threat model
 ├── firmware/locator-sensor/         — ESP32 sensor firmware for /where (PlatformIO)
 ├── tools/
 │   ├── pc-agent/                    — script the PC runs for /pc (fixed action list)
-│   └── read-agent/                  — script a read-only key runs (read_access)
+│   ├── read-agent/                  — script a read-only key runs (read_access)
+│   └── read-service/                — process that answers connected apps (connected_apps)
 ├── assets/                          — logo and diagrams
 ├── tests/                           — offline pytest suite
 └── src/netsentry/
@@ -269,7 +274,7 @@ NetSentry/
 
 ## Security
 
-Telegram commands are accepted only from whitelisted chat ids; an empty whitelist denies everything. The router account is least-privilege and source-locked to the Pi, credentials live in the vault, and device names and MACs are validated before they reach a router command. The dashboard token is not a substitute for a firewall: expose its port only on the Tailscale interface. Reporting: [SECURITY.md](SECURITY.md). Operator controls: [docs/SECURITY.md](docs/SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+Telegram commands are accepted only from whitelisted chat ids; an empty whitelist denies everything. The router account is least-privilege and source-locked to the Pi, credentials live in the vault, and device names and MACs are validated before they reach a router command. The dashboard token is not a substitute for a firewall: expose its port only on the Tailscale interface. Connected apps can only read, and reach a separate process that listens on the Tailscale address alone. Reporting: [SECURITY.md](SECURITY.md). Operator controls: [docs/SECURITY.md](docs/SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ## Future Improvements
 

@@ -1,0 +1,5 @@
+{
+  "Schema": "netsentry.error/1",
+  "Error": "wrong-machine",
+  "Message": "This token belongs to another machine."
+}

@@ -60,7 +60,7 @@ from typing import Any, Callable
 
 from ..core import notify, ui
 from ..core.jsonstore import read_json, write_json
-from ..core.plugin import HealthCheck, Plugin, ScheduledTask
+from ..core.plugin import Card, HealthCheck, Plugin, ScheduledTask
 from ..core.router import (
     DEVICE_MODES,
     MAX_ALLOW_ENTRIES,
@@ -97,6 +97,8 @@ ALERT_DSTS = 4
 ALERTS_KEPT_S = 7 * 86400
 FIRST_LOOK_BACK_S = 600
 ADDRESSES_MAX_AGE_S = 60
+CARD_MAX_AGE_S = 1800           # three rounds of the slowest job (reconcile)
+CARD_LINES = 19                 # and one for "+N more"
 TEXT_WAIT_S = 600
 LIST_BUTTONS = 40
 GROUP_FROM = 7                  # fewer devices than this: one flat list
@@ -123,6 +125,9 @@ def group_of(*names: str) -> str:
             return key
     return "rest"
 SUGGESTIONS = 8
+# A name that is (or holds) a MAC or an IP address: not for a connected app.
+_ADDRESS_LIKE = re.compile(r"(?i)(?:[0-9a-f]{2}[:-]?){5}[0-9a-f]{2}|\d{1,3}(?:[.-]\d{1,3}){3}"
+                           r"|(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}")
 
 
 def _start_thread(func: Callable[..., None], *args: object) -> None:
@@ -903,6 +908,40 @@ class DeviceModesPlugin(Plugin):
         except Exception:
             self.log.exception("device_modes: health check failed")
             return [HealthCheck(CHECK_RULES, False, "the check itself failed — see the log")]
+
+    def card(self) -> Card | None:
+        """Device names and modes as last read (never a MAC or an address, and
+        no question to the router)."""
+        with self._lock:
+            st = self._load()
+        devices = st.get("devices") or {}
+        if not self._networks and not devices:
+            return None
+        now, title = self._now(), "Smart home"
+        macs = self._listed(st, self._addr)
+        lines = [(self._public_name(m), self._mode_text(devices.get(m) or {}, now))
+                 for m in macs[:CARD_LINES]]
+        if len(macs) > CARD_LINES:
+            lines.append(("More", ui.plural(len(macs) - CARD_LINES, "device")))
+        read = [self._checked_at] if not self._networks else [self._checked_at, self._addr_at]
+        if not self._router_ok or (self._networks and not self._addr) \
+                or now - min(read) > CARD_MAX_AGE_S:
+            return Card("smarthome", title, "unknown", "The router has not been read lately",
+                        tuple(lines), min(read) if min(read) > 0 else None)
+        limited = self._active(st)
+        summary = f"{ui.plural(len(macs), 'device')} · {limited} with limited internet"
+        if not self._rules_ok:
+            return Card("smarthome", title, "attention",
+                        f"The router's rules do not match · {summary}", tuple(lines), min(read))
+        return Card("smarthome", title, "ok", summary, tuple(lines), min(read))
+
+    def _public_name(self, mac: str) -> str:
+        return _ADDRESS_LIKE.sub("", self._name(mac)).strip(" -_.:()") or "Unnamed device"
+
+    @staticmethod
+    def _mode_text(rec: dict, now: float) -> str:
+        label = LABELS.get(str(rec.get("mode") or ONLINE), "not known")
+        return f"Online for now, then {label}" if float(rec.get("free_until") or 0) > now else label
 
     # ─── helpers ─────────────────────────────────────────────────
 

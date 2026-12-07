@@ -188,6 +188,46 @@ cannot be written.
 |---|---:|---|---|
 | `interval_minutes` | int | `1` | How often the snapshot is rewritten (the agent refuses snapshots older than 10 min) |
 
+## `connected_apps`
+
+Programs on the owner's other Tailscale machines that may show NetSentry's
+cards. Command: `/apps`, buttons only: connect (tick cards, get a code, Allow or
+Refuse), change an app's cards, pause, resume, remove, remove all. Guide,
+contract and limits: [CONNECTED_APPS.md](CONNECTED_APPS.md). Off by default, and
+without `dir`.
+
+Every `export_seconds` it asks each plugin for its `card()`, cleans every string
+with `read_access`'s `Redactor`, and writes `cards.json` (schema
+`netsentry.cards/1`) to `<dir>/export/`, next to `apps.json` (who may see what)
+and `pairing.json`. The process that answers the apps is
+`tools/read-service/netsentry_read_service.py`, a separate unit under its own
+user; what it leaves in `<dir>/inbox/` is read as untrusted input. While a code
+is open, a thread looks there every 2 seconds.
+
+A plugin offers a card by returning `Card(id, title, state, summary, lines,
+updated)` from `card()`: only what it already knows, no network or router call,
+never raising; `None` = nothing to show. States are `ok`, `attention`, `bad` and
+`unknown`; not known is `unknown`. Today: `health` (`self_check`), `findings`
+(`threat_detector`), `alerts` (this plugin, from the alert journal), `internet`
+(`health_monitor`), `energy` and `smarthome` (`device_modes`).
+
+Messages: an app's token used from another machine (at most one per app and
+day), an app unused for `unused_days` (once), and "restored from a backup": each
+change writes one random revision to the list and to its export, and when they
+differ at start-up all apps stay paused until the owner confirms the list.
+Health: "Connected apps: read service" (no heartbeat for 3 minutes) and
+"Connected apps: files for the read service" (cannot be written).
+
+State: `connected_apps/apps.json` (the list; token hashes, never tokens) and
+`seen.json` (last use, what the owner was told).
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `dir` | string | none | Folder shared with the read service, made by `deploy/install-read-service.sh` |
+| `port` | int | `8790` | Only shown; the service's own port is in its unit |
+| `export_seconds` | int | `60` | How often the cards are written (at least 10) |
+| `unused_days` | int | `90` | Ask about an app after this long without use |
+
 ## `power`
 
 `/restart` restarts the router (its own reboot command), NetSentry (clean exit;

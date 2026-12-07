@@ -145,6 +145,14 @@ plugins:
     config:                           # tools/read-agent/README.md, contract: docs/READ_ACCESS.md
       interval_minutes: 1             # how often the snapshot is rewritten
 
+  - name: connected_apps              # /apps: programs on your other machines may show the
+    enabled: false                    # cards you tick (look only, Tailscale only). Install the
+    config:                           # read service first: docs/CONNECTED_APPS.md
+      dir: /var/lib/netsentry-read    # shared with the read service; without it: off
+      port: 8790                      # only shown; the service's own is in its unit
+      export_seconds: 60              # how often the cards are written
+      unused_days: 90                 # ask about an app nobody used for this long
+
   - name: power                       # /restart: router / Pi / NetSentry
     enabled: true
     config: {}

@@ -1,0 +1,60 @@
+[Unit]
+Description=NetSentry — read service for connected apps (Tailscale only)
+Documentation=https://github.com/wannabexaker/NetSentry/blob/main/docs/CONNECTED_APPS.md
+After=network-online.target tailscaled.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+# Installed by deploy/install-read-service.sh. It finds this machine's Tailscale
+# address by itself, listens there only, and waits while there is none. Do not
+# put `tailscale serve` or another proxy in front: every caller would then look
+# like this machine, and the service refuses this machine.
+[Service]
+Type=simple
+User=netsentry-read
+Group=netsentry-read
+UMask=0027
+ExecStart=/usr/bin/python3 -I /usr/local/lib/netsentry/netsentry_read_service.py --dir /var/lib/netsentry-read --port 8790
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Files: everything read-only, homes and NetSentry's state not there at all; it
+# may write its own inbox and nothing else.
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/netsentry
+ReadWritePaths=/var/lib/netsentry-read/inbox
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+
+# Network: tailnet addresses and Unix sockets (tailscaled's local API) only.
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=100.64.0.0/10
+
+# Rights: none.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+
+MemoryMax=96M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

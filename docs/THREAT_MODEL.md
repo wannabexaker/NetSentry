@@ -15,6 +15,7 @@ with the adversarial view.
 | Pi-hole FTL DB | DNS history of the whole household |
 | Dashboard session token | Read access to live device inventory/traffic |
 | Router config backups | The entire network configuration |
+| Connected apps' tokens | Read access to the cards the owner ticked, from one machine |
 
 ## Trust boundaries
 
@@ -24,6 +25,10 @@ with the adversarial view.
 3. **Bot process → router.** The SSH user bounds the blast radius.
 4. **Plugins → external tools** (`git`, `yt-dlp`): user-supplied arguments cross
    into subprocesses.
+5. **Connected app → read service.** Untrusted until Tailscale names the machine
+   as the owner's and the token belongs to that machine.
+6. **Read service → NetSentry.** The service is exposed to the tailnet, so
+   NetSentry reads its files as untrusted input; it cannot give anyone access.
 
 ## Adversaries
 
@@ -43,6 +48,10 @@ with the adversarial view.
 | **Information disclosure** — secrets at rest | Fernet vault, key `0400`, ciphertext `0600`, systemd `ProtectHome` | ✅ |
 | **Denial of service** — command flooding | Per-chat token-bucket rate limit; bounded worker pool | ✅ |
 | **Elevation** — bot process escaping its sandbox | `NoNewPrivileges`, `ProtectSystem=strict`, scoped `ReadWritePaths`, `PrivateTmp` | ✅ |
+| **Spoofing** a connected app (copied token, other machine) | Token bound to Tailscale's stable machine id; other users', shared and tagged machines refused; no answer from tailscaled = refused; owner told | ✅ |
+| **Spoofing** while connecting (seen or guessed code) | 8-character code, 10 min, one use, 5 tries; the owner's tap shows the machine's name from Tailscale and a number both sides calculate | ✅ |
+| **Elevation** — read service compromised | Own user, sandbox, no access to NetSentry's files, tailnet addresses only; no actions exist; the list of apps is NetSentry's | ✅ |
+| **Removed app returns** with a restored backup | Random revision in the list and its export; a mismatch pauses all apps until confirmed | ◑ not for a whole disk image |
 | **Destructive fat-finger / hijack** | Confirmation tier on destructive commands | ✅ |
 | **On-path LAN attack** (ARP spoof / MITM) | `threat_detector`: IP/MAC conflict + MAC-change detection | ✅ detect |
 | **DNS exfil / DGA / malware C2** | `threat_detector`: tunnel aggregation + high-abuse TLDs + newly-seen domains | ✅ detect |
@@ -58,6 +67,10 @@ with the adversarial view.
   attacks and can false-positive; first run baselines silently to limit noise.
 - **Rogue-DHCP / deauth / port-scan** detection needs router-side features not
   yet wired.
+- **A connected app proves its machine, not the program.** Anything running as
+  the owner there can read the same cards.
+- **Text in cards can come from hostile devices** (names, domains). It is cleaned
+  and limited, but an AI agent that obeys what it reads can still be fooled.
 - **Telegram is a third party.** A Telegram-side compromise or a leaked token is
   outside NetSentry's control; mitigated by whitelist + confirmation + rotation.
 

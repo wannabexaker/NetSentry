@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ..core import notify, ui
 from ..core.events import RESTART_REQUESTED
-from ..core.plugin import HealthCheck, Plugin, ScheduledTask
+from ..core.plugin import Card, HealthCheck, Plugin, ScheduledTask
 
 # A reboot / outage this soon after the owner asked for one is the one he asked for.
 _EXPECTED_WINDOW_S = 30 * 60
@@ -183,6 +183,37 @@ class HealthMonitorPlugin(Plugin):
         value = self._state().get("internet_up")
         return value if isinstance(value, bool) else None
 
+    def card(self) -> Card | None:
+        """From the state file the checks leave behind — pings and asks nothing."""
+        s, now = self._state(), time.time()
+        limit = 3 * max(1, self._interval_min) * 60
+
+        def fresh(key: str) -> float | None:
+            at = s.get(key)
+            return float(at) if isinstance(at, (int, float)) and abs(now - at) <= limit else None
+
+        net_at, router_at = fresh("internet_checked_at"), fresh("router_checked_at")
+        up = s.get("internet_up") if net_at else None
+        answers = s.get("router_answers") if router_at else None
+        net = {True: "up", False: "down"}.get(up, "not known")
+        router = {True: "answering", False: "not answering"}.get(answers, "not known")
+        lines = [("Internet", net), ("Router", router)]
+        if up is False and isinstance(s.get("internet_down_since"), (int, float)):
+            lines.append(("Down for", ui.duration(now - s["internet_down_since"])))
+        if answers and isinstance(s.get("router_uptime_s"), (int, float)):
+            lines.append(("Router up for", ui.duration(s["router_uptime_s"])))
+        if s.get("router_parse_alerted"):
+            lines.append(("Router data", "can't be read"))
+        if s.get("disk_alert_at"):
+            lines.append(("Router storage", "almost full"))
+        state = ("bad" if up is False else
+                 "attention" if answers is False or s.get("router_parse_alerted")
+                 or s.get("disk_alert_at") else
+                 "ok" if up and answers else "unknown")
+        return Card("internet", "Internet and router", state,
+                    f"Internet {net} · router {router}", tuple(lines),
+                    min((t for t in (net_at, router_at) if t), default=None))
+
     def _check_internet(self, s: dict) -> None:
         try:
             r = subprocess.run(
@@ -212,6 +243,7 @@ class HealthMonitorPlugin(Plugin):
             self._notify(notify.RECOVERY, f"{ui.OK} Back to normal: Internet{lasted}")
             self._record_alert("internet", "recovery", {"target": self._ping_target})
         s["internet_up"] = up
+        s["internet_checked_at"] = time.time()
 
     def _internet_buttons(self) -> list | None:
         """[🔁 Restart internet router] — only when a smart plug can do it. It
@@ -227,6 +259,7 @@ class HealthMonitorPlugin(Plugin):
 
     def _check_uptime(self, s: dict) -> None:
         cur = self.router.uptime_seconds()
+        s["router_answers"], s["router_checked_at"] = cur != 0, time.time()
         if cur == 0:
             return
         last = s.get("router_uptime_s")

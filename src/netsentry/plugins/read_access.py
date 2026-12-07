@@ -167,6 +167,27 @@ def _iso_text(text: Any) -> str | None:
     return when.astimezone().isoformat(timespec="seconds")
 
 
+def grouped_findings(findings: Iterable[Any]) -> list[dict[str, Any]]:
+    """One ``{f, first, last, severity}`` per (kind, subject): worst first, then
+    the most recently seen. ``f`` is the finding itself, not cleaned."""
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        key = (str(f.get("type", "")), str(f.get("subject", "")))
+        ts = str(f.get("ts", ""))
+        g = groups.get(key)
+        if g is None:
+            severity = str(f.get("severity", ""))
+            groups[key] = {"f": f, "first": ts, "last": ts,
+                           "severity": severity if severity in _SEVERITY_RANK else "info"}
+        else:
+            g["first"] = min(g["first"], ts)
+            g["last"] = max(g["last"], ts)
+    return sorted(groups.values(), key=lambda g: (_SEVERITY_RANK[g["severity"]], g["last"]),
+                  reverse=True)
+
+
 def answer_size(action: str, section: dict[str, Any], generated: str) -> int:
     """Bytes of the read agent's answer for this section (it prints exactly this)."""
     envelope = {"ok": True, "action": action, "generated": generated, "age_s": 9999999999}
@@ -313,37 +334,19 @@ class ReadAccessPlugin(Plugin):
         det = self._plugin("threat_detector")
         if det is None or not hasattr(det, "api_recent_findings"):
             return None
-        groups: dict[tuple[str, str], dict[str, Any]] = {}
-        for f in det.api_recent_findings():
-            if not isinstance(f, dict):
-                continue
-            key = (str(f.get("type", "")), str(f.get("subject", "")))
-            ts = str(f.get("ts", ""))
-            g = groups.get(key)
-            if g is None:
-                groups[key] = {"f": f, "first": ts, "last": ts}
-            else:                                   # one line per (kind, subject)
-                g["first"] = min(g["first"], ts)
-                g["last"] = max(g["last"], ts)
         items = []
-        for g in groups.values():
+        for g in grouped_findings(det.api_recent_findings()):
             f = g["f"]
-            severity = str(f.get("severity", ""))
             nsid = str(f.get("id", ""))
             label = str(f.get("label", "") or f.get("type", ""))
             detail = str(f.get("detail", ""))
             items.append({
                 "id": nsid if _NSID.match(nsid) else "",
-                "severity": severity if severity in _SEVERITY_RANK else "info",
+                "severity": g["severity"],
                 "subject": red.clean(f.get("subject", ""), NAME_MAX, keep_private_ip=True),
                 "first_seen": _iso_text(g["first"]),
                 "text": red.clean(f"{label}: {detail}" if detail else label, TEXT_MAX),
-                "_last": g["last"],
             })
-        # Worst first, then the most recently seen.
-        items.sort(key=lambda i: (_SEVERITY_RANK[i["severity"]], i["_last"]), reverse=True)
-        for item in items:
-            item.pop("_last")
         return items
 
     def _alerts(self, red: Redactor) -> list[dict[str, Any]]:
@@ -445,52 +448,56 @@ class ReadAccessPlugin(Plugin):
         return None if up is None else ("up" if up else "down")
 
     def _secrets(self) -> set[str]:
-        """Every value that must never appear in the snapshot: vault values,
-        notifier tokens and chat ids, secret-looking config values of every
-        plugin, the dashboard's login token and the router password."""
-        found: set[str] = set()
+        return gather_secrets(self)
 
-        def add(value: Any) -> None:
-            if isinstance(value, bool):
-                return
-            if isinstance(value, (str, int)):
-                text = str(value).strip()
-                if len(text) >= _SECRET_MIN_LEN:
-                    found.add(text)
-            elif isinstance(value, (list, tuple, set)):
-                for v in value:
-                    add(v)
-            elif isinstance(value, dict):
-                for v in value.values():
-                    add(v)
 
-        def walk(cfg: Any) -> None:
-            if isinstance(cfg, dict):
-                for key, value in cfg.items():
-                    if _SECRET_KEY.search(str(key)):
-                        add(value)
-                    else:
-                        walk(value)
-            elif isinstance(cfg, list):
-                for value in cfg:
+def gather_secrets(plugin: Plugin) -> set[str]:
+    """Every value that must never leave NetSentry: vault values, notifier tokens
+    and chat ids, secret-looking config values of every plugin, the dashboard's
+    login token and the router password."""
+    found: set[str] = set()
+
+    def add(value: Any) -> None:
+        if isinstance(value, bool):
+            return
+        if isinstance(value, (str, int)):
+            text = str(value).strip()
+            if len(text) >= _SECRET_MIN_LEN:
+                found.add(text)
+        elif isinstance(value, (list, tuple, set)):
+            for v in value:
+                add(v)
+        elif isinstance(value, dict):
+            for v in value.values():
+                add(v)
+
+    def walk(cfg: Any) -> None:
+        if isinstance(cfg, dict):
+            for key, value in cfg.items():
+                if _SECRET_KEY.search(str(key)):
+                    add(value)
+                else:
                     walk(value)
+        elif isinstance(cfg, list):
+            for value in cfg:
+                walk(value)
 
-        try:
-            values = self.vault.all() if hasattr(self.vault, "all") else {}
-            add(list(values.values()) if isinstance(values, dict) else [])
-        except Exception:
-            self.log.warning("read_access: the vault could not be read; its values "
-                             "are hidden by pattern only")
-        notifiers = [self.notifier, *dict(getattr(self.ctx, "notifiers_by_id", {}) or {}).values()]
-        for n in notifiers:
-            for attr in ("token", "chat_id", "allowed_chats"):
-                add(getattr(n, attr, None))
-        for p in [self, *(getattr(self.ctx, "_all_plugins", None) or [])]:
-            walk(getattr(getattr(p, "ctx", None), "config", None))
-        add(getattr(self._plugin("lan_dashboard"), "_token", None))
-        for attr in ("password", "key_path"):
-            add(getattr(self.router, attr, None))
-        return found
+    try:
+        values = plugin.vault.all() if hasattr(plugin.vault, "all") else {}
+        add(list(values.values()) if isinstance(values, dict) else [])
+    except Exception:
+        plugin.log.warning("%s: the vault could not be read; its values "
+                           "are hidden by pattern only", plugin.ctx.name)
+    notifiers = [plugin.notifier, *dict(getattr(plugin.ctx, "notifiers_by_id", {}) or {}).values()]
+    for n in notifiers:
+        for attr in ("token", "chat_id", "allowed_chats"):
+            add(getattr(n, attr, None))
+    for p in [plugin, *(getattr(plugin.ctx, "_all_plugins", None) or [])]:
+        walk(getattr(getattr(p, "ctx", None), "config", None))
+    add(getattr(ui.plugin_named(plugin.ctx, "lan_dashboard"), "_token", None))
+    for attr in ("password", "key_path"):
+        add(getattr(plugin.router, attr, None))
+    return found
 
 
 def _router_reachable(checks: list[HealthCheck] | None) -> bool | None:

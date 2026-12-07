@@ -7,9 +7,12 @@ finding of its own so it is logged, reported and explained like the rest.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 
 from ...core import notify, ui
+from ...core.plugin import Card
+from ..read_access import grouped_findings
 from . import threat_intel
 from .taxonomy import _ID_TO_KIND, _SCANS, _SEV_ICON, _label
 
@@ -230,3 +233,23 @@ class ApiMixin:
             if when >= cut:
                 out.append(f)
         return out
+
+    def card(self) -> Card | None:
+        """Open findings, by the same rule as the dashboard's Home."""
+        title = "Open findings"
+        groups = grouped_findings(self.api_recent_findings())
+        lines = tuple((f"{_label(str(g['f'].get('type', '')))} ({g['severity']})",
+                       ": ".join(str(x) for x in (g["f"].get("subject"), g["f"].get("detail")) if x))
+                      for g in groups)
+        last = self._last_cycle_ts or None
+        worst = groups[0]["severity"] if groups else ""
+        found = ui.plural(len(groups), "finding")
+        if worst == "attack":                        # true however old the last look is
+            return Card("findings", title, "bad", f"{found}, at least one attack", lines, last)
+        if last is None or time.time() - last > 3 * self._interval_min * 60:
+            return Card("findings", title, "unknown", "No finished look at the network lately",
+                        lines, last)
+        if worst == "warning":
+            return Card("findings", title, "attention", f"{found} to review", lines, last)
+        return Card("findings", title, "ok", f"{found}, for information" if groups
+                    else "Nothing to review", lines, last)

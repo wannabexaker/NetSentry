@@ -1,0 +1,43 @@
+{
+  "Schema": "netsentry.cards/1",
+  "Generated": "2026-12-07T13:20:00+02:00",
+  "AgeSec": 42,
+  "Version": "0.46.0",
+  "IntervalSec": 60,
+  "Cards": [
+    {
+      "Id": "health",
+      "Title": "Health and last backup",
+      "State": "attention",
+      "Summary": "1 check needs you",
+      "Lines": [
+        {"Label": "Pi-hole query log", "Value": "no DNS query logged for 45 min — is Pi-hole answering?"},
+        {"Label": "NetSentry self-backup", "Value": "last backup Sun 6 Dec"}
+      ],
+      "Updated": "2026-12-07T13:19:31+02:00"
+    },
+    {
+      "Id": "energy",
+      "Title": "Energy",
+      "State": "ok",
+      "Summary": "84 W now · 1.21 kWh today",
+      "Lines": [
+        {"Label": "Now", "Value": "84 W"},
+        {"Label": "Today", "Value": "1.21 kWh · €0.22"},
+        {"Label": "This month", "Value": "14.02 kWh · €2.52"}
+      ],
+      "Updated": "2026-12-07T13:19:55+02:00"
+    },
+    {
+      "Id": "smarthome",
+      "Title": "Smart home",
+      "State": "unknown",
+      "Summary": "The router has not been read lately",
+      "Lines": [
+        {"Label": "Kitchen plug", "Value": "Home only"},
+        {"Label": "Living room TV", "Value": "Online"}
+      ],
+      "Updated": null
+    }
+  ]
+}

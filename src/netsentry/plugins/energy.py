@@ -62,7 +62,7 @@ from ..core.energy import (
     session_dict,
 )
 from ..core.jsonstore import read_json, write_json
-from ..core.plugin import HealthCheck, Plugin
+from ..core.plugin import Card, HealthCheck, Plugin
 from ..core.shelly import PlugError, PlugReading, ShellyPlug
 
 ALERTS: dict[str, tuple[str, bool]] = {     # key → (label, on by default)
@@ -656,6 +656,28 @@ class EnergyPlugin(Plugin):
             except sqlite3.Error as e:
                 return HealthCheck(CHECK_DB, False, str(e)[:160])
         return HealthCheck(CHECK_DB, True, self.store.path.name)
+
+    def card(self) -> Card | None:
+        """The last reading and the stored totals; asks the plug nothing."""
+        if not self.configured():
+            return None
+        now, r = self._now(), self._reading
+        totals = self.totals(now)
+        lines = [(label, f"{kwh(totals[key])} · {self.money(self.cost(totals[key]))}")
+                 for label, key in (("Today", "today_wh"), ("This month", "month_wh"))]
+        s = self._session
+        if s is not None:
+            lines.append(("Measuring", f"{s.name}, {kwh(s.wh)} in {ui.duration(s.elapsed)}"))
+        if r is None or self._last_ok is None or now - self._last_ok > 3 * self._interval + 60:
+            return Card("energy", "Energy", "unknown", "No reading from the smart plug",
+                        tuple(lines), self._last_ok)
+        lines.insert(0, ("Now", watts(r.watts) if r.on else "switched off"))
+        why = ("High power use" if self._episode("high_power") else
+               "Left on at night" if self._episode("left_on") else
+               "A cycle is running long" if self._episode("long_cycle") else "")
+        summary = f"{watts(r.watts)} now · {kwh(totals['today_wh'])} today"
+        return Card("energy", "Energy", "attention" if why else "ok",
+                    f"{why} · {summary}" if why else summary, tuple(lines), self._last_ok)
 
     # ─── dashboard API ───────────────────────────────────────────
 
