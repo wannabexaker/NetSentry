@@ -36,10 +36,15 @@ Config keys:
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import io
+import json
 import os
+import sqlite3
 import tarfile
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -54,11 +59,56 @@ _FAILED_TEXT = (f"{ui.header(ui.FAILED, 'NetSentry backup', 'NOT made')}\n"
                 "there; details are in the log.")
 
 _SKIP = ("*.log", "*.log.*", "repos", "threat_feeds.json", "*.tmp", "*.png",
-         "*.corrupt", "*.partial", "__pycache__")
+         "*.corrupt", "*.partial", "__pycache__",
+         "*.db-wal", "*.db-shm", "*.db-journal")        # folded into the copy of the .db
+_READ_TRIES = 6
+_READ_PAUSE_S = 0.25
+_STALE_PARTIAL_S = 86400
 # Never part of a copy that leaves this machine: the vault key (and anything
 # else that is a bare key file). Without it `secrets.enc` is unreadable.
 _KEYS = ("secrets.key", "*.key", "*.pem")
 _TELEGRAM_LIMIT = 45 * 1024 * 1024      # bots may upload 50 MB; stay clear of it
+
+
+def _copy_of_database(path: Path) -> bytes:
+    """A consistent copy of a live SQLite file, including what is still in its WAL."""
+    with contextlib.closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True,
+                                            timeout=10)) as live, \
+            contextlib.closing(sqlite3.connect(":memory:")) as copy:
+        live.backup(copy)
+        return copy.serialize()
+
+
+def read_settled(path: Path, pause: float = _READ_PAUSE_S) -> bytes:
+    """The contents of a file the running service may be rewriting right now.
+
+    Read in one go and accepted only if the file did not change meanwhile and,
+    for JSON, is complete; otherwise read again. A JSON file that stays broken
+    is really broken, and is kept as it is. Raises FileNotFoundError when the
+    file has gone.
+    """
+    if path.suffix == ".db":
+        try:
+            return _copy_of_database(path)
+        except sqlite3.DatabaseError:
+            pass                        # not a database after all: copy the bytes
+    data = b""
+    for attempt in range(_READ_TRIES):
+        if attempt:
+            time.sleep(pause)
+        before = path.stat()
+        data = path.read_bytes()
+        after = path.stat()
+        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size) \
+                or len(data) != after.st_size:
+            continue
+        if path.suffix == ".json":
+            try:
+                json.loads(data)
+            except ValueError:
+                continue
+        break
+    return data
 
 
 class SelfBackupPlugin(Plugin):
@@ -178,11 +228,15 @@ class SelfBackupPlugin(Plugin):
                 extra += 1
                 target = self._dir / f"{stamp}-{extra}.tar.gz"
             tmp = target.with_suffix(".partial")
-            files = self._write_archive(tmp, with_key=True)
-            if files == 0:
-                tmp.unlink(missing_ok=True)
-                raise RuntimeError("nothing to back up — config and state folders are empty")
-            tmp.replace(target)
+            try:
+                files = self._write_archive(tmp, with_key=True)
+                if files == 0:
+                    raise RuntimeError("nothing to back up — config and state folders are empty")
+                self._check_archive(tmp, files)
+                tmp.replace(target)
+            except BaseException:
+                tmp.unlink(missing_ok=True)      # half an archive still holds the vault key
+                raise
             self._prune()
             self.log.info("self-backup: %s (%d files)", target.name, files)
             return target, files, target.stat().st_size
@@ -195,10 +249,29 @@ class SelfBackupPlugin(Plugin):
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
             for root, arc in ((self._config_dir, "config"), (self._state_root, "state")):
                 for path in sorted(self._files(root, with_key=with_key)):
-                    tar.add(path, arcname=f"{arc}/{path.relative_to(root).as_posix()}",
-                            recursive=False)
+                    try:
+                        info = tar.gettarinfo(
+                            path, arcname=f"{arc}/{path.relative_to(root).as_posix()}")
+                        data = read_settled(path)
+                    except FileNotFoundError:    # removed since the folder was listed
+                        continue
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
                     files += 1
         return files
+
+    @staticmethod
+    def _check_archive(path: Path, files: int) -> None:
+        """Read the whole archive back; raises unless every file is in it."""
+        with tarfile.open(path, "r:gz") as tar:
+            found = 0
+            for member in tar:
+                f = tar.extractfile(member)
+                if f is None or len(f.read()) != member.size:
+                    raise RuntimeError(f"the archive is damaged at {member.name}")
+                found += 1
+        if found != files:
+            raise RuntimeError(f"the archive holds {found} of {files} files")
 
     def _files(self, root: Path, *, with_key: bool = True):
         if not root.is_dir():
@@ -301,6 +374,9 @@ class SelfBackupPlugin(Plugin):
                           key=lambda f: f.stat().st_mtime, reverse=True)
         for old in archives[self._keep:]:
             old.unlink(missing_ok=True)
+        for left in self._dir.glob("netsentry-*.partial"):      # from a run that was cut off
+            if time.time() - left.stat().st_mtime > _STALE_PARTIAL_S:
+                left.unlink(missing_ok=True)
 
     def _mark_failed(self) -> None:
         try:

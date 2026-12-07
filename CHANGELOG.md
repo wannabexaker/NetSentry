@@ -2,6 +2,17 @@
 
 All notable changes to NetSentry.
 
+## [0.44.1] — 2026-12-07
+
+### Fixed
+
+- **The weekly self-backup could fail** ("unexpected end of data") when a plugin
+  rewrote its state file while it was being archived. Each file is now read in
+  one go and read again if it changed or is incomplete JSON; SQLite databases
+  are copied through SQLite, including recent writes. The finished archive is
+  read back before it counts as a backup, and a failed run no longer leaves
+  half an archive behind.
+
 ## [0.44.0] — 2026-12-07
 
 ### Added
