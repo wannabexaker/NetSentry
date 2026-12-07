@@ -29,6 +29,8 @@ the service is updated. Then enable the plugin in `config.yaml` and restart
 NetSentry:
 
 ```yaml
+  - name: integrations
+    enabled: true
   - name: connected_apps
     enabled: true
     config:
@@ -46,21 +48,27 @@ installer does not touch the firewall), for example
 
 ### Connect an app
 
-1. `/apps` → **➕ Connect an app**. Tick what it may see. Health and findings are
-   ticked to begin with.
+1. `/integrations` → **➕ Add** → **AI Mission Control** or **Another app**. Tick what
+   it may see. Health and findings are ticked to begin with.
 2. **🔑 Get the code.** The message shows this machine's Tailscale name and a code
    like `ACDE-3467`. It works once, for 10 minutes; five wrong tries end it.
 3. In the app, choose the machine and type the code. The dash and capitals do
    not matter.
-4. The same Telegram message now asks: "**Mission Control** on **pc** wants to
+4. The same Telegram message now asks: "**AI Mission Control** on **pc** wants to
    see: … Number: 626 122. Allow?" Tap **✅ Allow** only if you started this and
-   the app shows the same number.
+   the app shows the same number. The app's name is only what it calls itself; the
+   machine's name comes from Tailscale. If you chose AI Mission Control and the app
+   gives another name, the question says so.
 
 ### Change, pause or remove
 
-`/apps` lists every app with its machine, what it sees and when it last asked.
-Tap one to change its cards, pause it or remove it. Each change counts from the
-app's next request. **🗑 Remove all…** removes every app at once.
+`/integrations` lists every app with its machine and when it last asked. Tap one to
+see and change its cards, pause it or remove it. Each change counts from the app's
+next request. **🔗 All connected apps** shows only the apps, and there
+**🗑 Remove all…** removes every one at once.
+
+`/apps` opens the same screen. Without the `integrations` plugin it opens the list
+of apps, with **➕ Connect an app** on it.
 
 NetSentry tells you when:
 
@@ -115,8 +123,10 @@ Anything else is `404`, another method on these paths `405`.
    }
    ```
 
-   `App` is 1 to 40 characters. `TokenHash` is the SHA-256 of the token's 43
-   characters (not of the 32 bytes), as 64 hex digits.
+   `App` is 1 to 40 characters, the name your users know: the owner sees it in the
+   question. AI Mission Control has to send exactly `AI Mission Control`: with any
+   other name the owner, who chose it by that name, is warned. `TokenHash` is the
+   SHA-256 of the token's 43 characters (not of the 32 bytes), as 64 hex digits.
 
    ```json
    {
@@ -271,7 +281,7 @@ only under another account or on another machine.
 | Tailscale does not answer | Everyone is refused |
 | NetSentry stops | The cards get older, and say so |
 | NetSentry is restored from its own backup, or moved to a new host | All apps are paused until you confirm the list |
-| **The whole disk is restored from an image** | **Not noticed:** both copies of the list are equally old. Open `/apps` after such a restore and remove what should not be there |
+| **The whole disk is restored from an image** | **Not noticed:** both copies of the list are equally old. Open `/integrations` after such a restore and remove what should not be there |
 | A device gives itself a name meant to instruct an AI agent | The name is cut, cleaned and plain text, which lowers the risk. An agent that obeys what it reads can still be fooled |
 | Your Telegram or Tailscale account is taken over | Outside what this can protect: the first can allow an app, the second can add a machine |
 

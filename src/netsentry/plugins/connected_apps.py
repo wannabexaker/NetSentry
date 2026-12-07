@@ -1,9 +1,10 @@
 """
 connected_apps — programs on your other machines that may read NetSentry's cards.
 
-`/apps` lists them and connects new ones, with buttons only. A connected app may
-look at the cards the owner ticked (health, findings, energy …) and nothing
-else: there is no action it could ask for.
+`/integrations` lists them and connects new ones, with buttons only; `/apps` opens
+the same, or this plugin's own list when the integrations plugin is off. A
+connected app may look at the cards the owner ticked (health, findings, energy
+…) and nothing else: there is no action it could ask for.
 
 Three parts, so that the one that listens on the network holds nothing worth
 stealing:
@@ -20,7 +21,9 @@ Connecting: the owner ticks cards and gets a code for 10 minutes; the app sends
 the code and the hash of a token it made itself; NetSentry asks "<App> on
 <machine> wants to see … Allow?" with a number that the app shows too. The
 machine's name comes from Tailscale on this host, not from the app and not from
-the read service. Everything in ``<dir>/inbox/`` is treated as untrusted.
+the read service. Everything in ``<dir>/inbox/`` is treated as untrusted. The
+app's name is only what it calls itself: when the owner chose AI Mission Control
+and it gives another name, the question says so.
 
 A backup brings old lists back, with apps removed since. Every change therefore
 writes one fresh random revision to the list here and to the exported one; when
@@ -51,10 +54,11 @@ from .. import __version__
 from ..core import app_link, hostinfo, notify, ui
 from ..core.app_link import AppUsage, PairRequest, Tailnet, Usage
 from ..core.jsonstore import read_json, write_json
-from ..core.plugin import Card, HealthCheck, Plugin
+from ..core.plugin import Card, HealthCheck, Integration, IntegrationOffer, Plugin
 from .read_access import Redactor, _home, gather_secrets
 
 ICON = "🔗"
+AMC = "AI Mission Control"      # offered by name; "" is any app
 CHECK_SERVICE = "Connected apps: read service"
 CHECK_EXPORT = "Connected apps: files for the read service"
 DEFAULT_CARDS = ("health", "findings")
@@ -96,6 +100,13 @@ class AppList:
 
 
 @dataclass
+class Draft:
+    """The ticks before there is a code."""
+    cards: set[str]
+    wanted: str = ""                            # AMC, or "" for any app
+
+
+@dataclass
 class Pairing:
     id: str
     salt: str = field(repr=False)
@@ -106,6 +117,7 @@ class Pairing:
     chat_id: int
     message_id: int
     here: str                                   # this machine's Tailscale name
+    wanted: str = ""                            # what the owner chose to connect
     wrong: int = 0
     request: PairRequest | None = None
     machine: str = ""
@@ -114,7 +126,8 @@ class Pairing:
 
 class ConnectedAppsPlugin(Plugin):
     COMMANDS = [
-        {"command": "apps", "description": f"{ICON} Connected apps"},
+        {"command": "apps", "description": f"{ICON} Connected apps",
+         "unlisted_with": "integrations"},
     ]
 
     # ─── lifecycle ───────────────────────────────────────────────
@@ -135,7 +148,7 @@ class ConnectedAppsPlugin(Plugin):
         self._seen_written = 0.0
         self._catalog: dict[str, str] = {}          # card id → title, from the last look
         self._card_faults: set[str] = set()
-        self._drafts: dict[str, set[str]] = {}
+        self._drafts: dict[str, Draft] = {}
         self._pairing: Pairing | None = None
         self._done: list[tuple[float, PairRequest, str]] = []
         self._fault = ""
@@ -435,13 +448,67 @@ class ConnectedAppsPlugin(Plugin):
             return f"{ICON} Connected apps: none"
         return f"{ICON} Connected apps: {n}, may only read" + (f" ({paused} paused)" if paused else "")
 
+    # ─── /integrations ───────────────────────────────────────────
+
+    def integrations(self) -> list[Integration]:
+        """Each app; before them the list itself while it needs the owner."""
+        if self._dir is None:
+            return []
+        usage = self._usage()
+        silent = self._silent(usage)
+        with self._lock:
+            current = self._list
+            out = []
+            if current.unconfirmed or silent:
+                out.append(Integration(
+                    "connected_apps", "Connected apps", ICON, "attention",
+                    "all paused, is the list still right?" if current.unconfirmed
+                    else "the read service is not running", self._cb("l")))
+            for a in current.apps:
+                if self._is_paused(a):
+                    state, summary = "off", "paused"
+                elif silent:
+                    state, summary = "attention", "gets no answers now"
+                else:
+                    last = self._last_used(a, usage)
+                    state, summary = "ok", ("connected, not used yet" if last == "never"
+                                            else f"last used {last}")
+                out.append(Integration(a.id, f"{a.name} on {a.machine}", ICON, state, summary,
+                                       self._cb("a", a.id)))
+        return out
+
+    def integration_offers(self) -> list[IntegrationOffer]:
+        if self._dir is None:
+            return []
+        return [IntegrationOffer(AMC, "🤖", self._again(AMC)),
+                IntegrationOffer("Another app", ICON, self._again(""))]
+
+    def _again(self, wanted: str) -> str:
+        """The button that starts connecting ``wanted``."""
+        return self._cb("n", "amc") if wanted else self._cb("n")
+
+    def _hub(self) -> Any:
+        return ui.plugin_named(self.ctx, "integrations")
+
+    def _home(self) -> str:
+        """Where Back leads from a screen that /integrations opens directly."""
+        return "integrations:l" if self._hub() is not None else self._cb("l")
+
+    def _silent(self, usage: Usage | None) -> bool:
+        return usage is None or self._now() - usage.heartbeat > HEARTBEAT_MAX_S
+
     def _is_paused(self, app: App) -> bool:
         return app.paused or self._list.unconfirmed
 
     # ─── Telegram ────────────────────────────────────────────────
 
     def on_command(self, command: str, args: str, chat_id: int) -> None:
-        if command == "/apps":
+        if command != "/apps":
+            return
+        hub = self._hub()
+        if hub is not None:
+            hub.on_command("/integrations", "", chat_id)
+        else:
             self._show(chat_id, None, *self.list_screen())
 
     def on_callback(self, data: str, chat_id: int, message_id: int,
@@ -449,7 +516,7 @@ class ConnectedAppsPlugin(Plugin):
         # connected_apps:<verb>[:<a>[:<b>]]
         #   l list | L list as a new message | z remove all (asks) | Z:<tag> remove all
         #   ok:<tag> the list after a restore is right
-        #   n new: pick cards | t:<draft>:<card> tick | g:<draft> get the code
+        #   n[:amc] new (AI Mission Control): pick cards | t:<draft>:<card> tick | g:<draft> get the code
         #   x:<pairing> cancel | y:<pairing> allow | r:<pairing> refuse
         #   a:<app> one app | A:<app> the same as a new message | c:<app> its cards
         #   k:<app>:<card> tick | p:<app>:<1|0> pause | d:<app> remove (asks) | D:<app> remove
@@ -485,11 +552,11 @@ class ConnectedAppsPlugin(Plugin):
         else:
             self.notifier.send_to(chat_id, text, buttons=rows or None, html=True)
 
-    @staticmethod
-    def _not_set_up() -> tuple[str, list]:
+    def _not_set_up(self) -> tuple[str, list]:
         return ui.lines(ui.b(ui.header(ICON, "Connected apps", "not set up")),
                         "The read service has to be installed on this host first: "
-                        "docs/CONNECTED_APPS.md in the NetSentry folder."), [ui.nav_row()]
+                        "docs/CONNECTED_APPS.md in the NetSentry folder."), [
+                            ui.integrations_row(self.ctx)]
 
     # ─── the list ────────────────────────────────────────────────
 
@@ -509,7 +576,7 @@ class ConnectedAppsPlugin(Plugin):
                       "backup. Check that you still want every app below.", ""]
         parts += apps or ["Programs on your other machines can show NetSentry's cards. They "
                           "can only look, and only over Tailscale."]
-        if usage is None or self._now() - usage.heartbeat > HEARTBEAT_MAX_S:
+        if self._silent(usage):
             parts += ["", f"{ui.ATTENTION} The read service is not running, so no app gets an "
                           "answer now."]
         rows = confirm + [[ui.button("➕ Connect an app", self._cb("n"))]]
@@ -518,7 +585,7 @@ class ConnectedAppsPlugin(Plugin):
         last = [ui.refresh_button(self._cb("l"))]
         if current.apps:
             last.insert(0, ui.button("🗑 Remove all…", self._cb("z")))
-        return ui.lines(*parts), [*rows, last, ui.nav_row()]
+        return ui.lines(*parts), [*rows, last, ui.integrations_row(self.ctx)]
 
     def _icon(self, app: App) -> str:
         return "⏸" if self._is_paused(app) else "🟢"
@@ -592,7 +659,8 @@ class ConnectedAppsPlugin(Plugin):
                   f"Last used: {self._last_used(app, usage)}",
                   f"Last 24 h: {ui.plural(use.day, 'request')}"
                   + (f" · refused so far: {use.refused}" if use.refused else ""),
-                  f"Connected {ui.fmt_day(datetime.fromtimestamp(app.created))}"]
+                  f"Connected {ui.fmt_day(datetime.fromtimestamp(app.created))}",
+                  "It can only look at these cards. It cannot change anything."]
         if self._list.unconfirmed:
             parts.append(f"{ui.ATTENTION} Paused until you confirm the list.")
         elif app.paused:
@@ -601,7 +669,9 @@ class ConnectedAppsPlugin(Plugin):
                 [ui.button("▶ Resume", self._cb("p", app.id, "0")) if app.paused
                  else ui.button("⏸ Pause", self._cb("p", app.id, "1")),
                  ui.button("🗑 Remove…", self._cb("d", app.id))],
-                [ui.refresh_button(self._cb("a", app.id))], ui.nav_row(self._cb("l"))]
+                [ui.refresh_button(self._cb("a", app.id))], ui.nav_row(self._home())]
+        if self._hub() is not None:             # otherwise Back leads there
+            rows[-2].append(ui.button(f"{ICON} All connected apps", self._cb("l")))
         return ui.lines(*parts), rows
 
     def _cards_screen(self, app: App, note: str = "") -> tuple[str, list]:
@@ -673,26 +743,28 @@ class ConnectedAppsPlugin(Plugin):
             problem = self._cannot_connect()
             if verb == "n" and not problem:
                 self.build_cards()                      # what is there right now
+                wanted = AMC if draft == "amc" else ""
                 draft = secrets.token_hex(4)
-                self._drafts[draft] = {c for c in DEFAULT_CARDS if c in self._catalog}
+                self._drafts[draft] = Draft(
+                    {c for c in DEFAULT_CARDS if c in self._catalog}, wanted)
                 for old in list(self._drafts)[:-20]:
                     self._drafts.pop(old)
-            ticked = self._drafts.get(draft)
+            picked = self._drafts.get(draft)
             if problem:
                 ack("Not now")
                 screen = self.list_screen(problem)
-            elif ticked is None:
+            elif picked is None:
                 ack("Expired, start again")
                 screen = self.list_screen()
-            elif verb == "g" and ticked:
+            elif verb == "g" and picked.cards:
                 ack("Opening…")
                 self._drafts.pop(draft)
-                screen = self._open_pairing(self._ordered(ticked), chat_id, message_id)
+                screen = self._open_pairing(picked, chat_id, message_id)
             else:
                 if verb == "t" and card_id in self._catalog:
-                    ticked ^= {card_id}
+                    picked.cards ^= {card_id}
                 ack("Tick at least one card" if verb == "g" else "")
-                screen = self._pick_screen(draft, ticked)
+                screen = self._pick_screen(draft, picked)
         self._show(chat_id, message_id, *screen)
 
     def _cannot_connect(self) -> str:
@@ -705,16 +777,16 @@ class ConnectedAppsPlugin(Plugin):
                     f"{_clock(self._pairing.expires)}. Use or cancel it in its own message.")
         return ""
 
-    def _pick_screen(self, draft: str, ticked: set[str]) -> tuple[str, list]:
-        return (ui.lines(ui.b(ui.header("➕", "Connect an app", "what may it see?")), ui.RULE,
+    def _pick_screen(self, draft: str, picked: Draft) -> tuple[str, list]:
+        back = "integrations:a" if self._hub() is not None else self._cb("l")
+        return (ui.lines(ui.b(ui.header("➕", _connect(picked.wanted), "what may it see?")), ui.RULE,
                          "Tick the cards, then get the code. Any program you run on that "
                          "machine could use the connection, so tick only what all of them "
                          "may see."),
-                [*self._tick_rows(ticked, "t", draft),
-                 [ui.button("🔑 Get the code", self._cb("g", draft))], ui.nav_row(self._cb("l"))])
+                [*self._tick_rows(picked.cards, "t", draft),
+                 [ui.button("🔑 Get the code", self._cb("g", draft))], ui.nav_row(back)])
 
-    def _open_pairing(self, cards: tuple[str, ...], chat_id: int,
-                      message_id: int) -> tuple[str, list]:
+    def _open_pairing(self, picked: Draft, chat_id: int, message_id: int) -> tuple[str, list]:
         tailnet = self._tailnet()
         if tailnet is None:
             return self.list_screen(f"{ui.FAILED} Tailscale does not answer on this machine, and "
@@ -722,8 +794,8 @@ class ConnectedAppsPlugin(Plugin):
         code, salt = app_link.new_code(), secrets.token_bytes(16)
         pairing = Pairing(
             id=secrets.token_hex(16), salt=salt.hex(), code_hash=app_link.code_hash(code, salt),
-            code=code, cards=cards, expires=self._now() + CODE_S, chat_id=chat_id,
-            message_id=message_id, here=tailnet.name)
+            code=code, cards=self._ordered(picked.cards), expires=self._now() + CODE_S,
+            chat_id=chat_id, message_id=message_id, here=tailnet.name, wanted=picked.wanted)
         self._pairing = pairing
         if not self._write_pairing():
             self._pairing = None
@@ -733,8 +805,9 @@ class ConnectedAppsPlugin(Plugin):
 
     def _code_screen(self, p: Pairing) -> tuple[str, list]:
         return ui.lines(
-            ui.b(ui.header("🔑", "Connect an app", "waiting for it")), ui.RULE,
-            ui.concat("In the app, choose the machine ", ui.code(p.here),
+            ui.b(ui.header("🔑", _connect(p.wanted), "waiting for it")), ui.RULE,
+            ui.concat(f"In {p.wanted}, connect to NetSentry: choose the machine "
+                      if p.wanted else "In the app, choose the machine ", ui.code(p.here),
                       f" (port {self._port}) and type this code:"), "",
             ui.code(app_link.shown_code(p.code)), "",
             f"Good until {_clock(p.expires)}, for one app. It will see: {self._titles(p.cards)}.",
@@ -750,15 +823,18 @@ class ConnectedAppsPlugin(Plugin):
         return ui.lines(
             ui.concat(ui.b(p.request.app), " on ", ui.b(p.machine), " wants to see: ",
                       self._titles(p.cards), "."), "",
+            *([f"{ui.ATTENTION} You chose {p.wanted}, but this app calls itself "
+               f"“{p.request.app}”. Refuse it unless you expected that.", ""]
+              if p.wanted and not _same_name(p.request.app, p.wanted) else []),
             ui.concat("Number: ", ui.code(number)), "",
             "Allow it only if you started this on that machine and the app shows the same "
             "number. Allow?",
         ), [[ui.button("✅ Allow", self._cb("y", p.id)),
              ui.button("🚫 Refuse", self._cb("r", p.id))]]
 
-    def _ended_screen(self, text: str) -> tuple[str, list]:
-        return ui.esc(text), [[ui.button("➕ Connect an app", self._cb("n"))],
-                              ui.nav_row(self._cb("l"))]
+    def _ended_screen(self, text: str, wanted: str = "") -> tuple[str, list]:
+        return ui.esc(text), [[ui.button(f"➕ {_connect(wanted)}", self._again(wanted))],
+                              ui.nav_row(self._home())]
 
     def _pairing_tap(self, verb: str, pairing_id: str, chat_id: int, message_id: int,
                      ack: Callable[..., None]) -> None:
@@ -777,7 +853,7 @@ class ConnectedAppsPlugin(Plugin):
                 ack("Refused" if verb == "r" else "Cancelled")
                 screen = self._ended_screen(
                     f"🚫 Refused {p.request.app} on {p.machine}. It sees nothing."
-                    if verb == "r" and p.request else ui.NOTHING_CHANGED)
+                    if verb == "r" and p.request else ui.NOTHING_CHANGED, p.wanted)
         self._show(chat_id, message_id, *screen)
 
     def _allow(self, p: Pairing, ack: Callable[..., None]) -> tuple[str, list]:
@@ -790,7 +866,7 @@ class ConnectedAppsPlugin(Plugin):
         if not self._commit(replace(self._list, apps=(*self._list.apps, app))):
             ack("Not connected")
             self._close(p, "refused")
-            return self._ended_screen(self._failed(f"{app.name} was NOT connected."))
+            return self._ended_screen(self._failed(f"{app.name} was NOT connected."), p.wanted)
         self._close(p, "allowed")
         ack("Connected")
         self.log.info("connected_apps: an app was connected (%s)", app.id)
@@ -842,7 +918,8 @@ class ConnectedAppsPlugin(Plugin):
             now = self._now()
             if isinstance(found, str):
                 self._close(p, "refused")
-                screen = self._ended_screen(f"{ui.FAILED} {found} Nothing was connected.")
+                screen = self._ended_screen(f"{ui.FAILED} {found} Nothing was connected.",
+                                            p.wanted)
             elif found is not None:
                 p.request, p.machine = found
                 p.expires = max(p.expires, now + ANSWER_S)
@@ -852,7 +929,7 @@ class ConnectedAppsPlugin(Plugin):
                 self._close(p, "expired")
                 screen = self._ended_screen(f"{ui.CANCELLED} " + (
                     f"No answer in time for {p.request.app} on {p.machine}." if p.request
-                    else "The code has ended.") + " Nothing was connected.")
+                    else "The code has ended.") + " Nothing was connected.", p.wanted)
             elif usage is not None and usage.pairing_id == p.id and usage.wrong_codes > p.wrong:
                 p.wrong = min(usage.wrong_codes, app_link.MAX_WRONG_CODES)
                 screen = self._code_screen(p)
@@ -860,7 +937,7 @@ class ConnectedAppsPlugin(Plugin):
                     self._close(p, "refused")
                     screen = self._ended_screen(
                         f"{ui.ATTENTION} {p.wrong} wrong codes, so this code no longer works. "
-                        "Nothing was connected.")
+                        "Nothing was connected.", p.wanted)
             elif p.no_tailscale and not knew:
                 screen = self._code_screen(p)
             still_open = self._pairing is p
@@ -932,6 +1009,14 @@ def _told(seen: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 def _moment(value: Any) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def _connect(wanted: str) -> str:
+    return f"Connect {wanted or 'an app'}"
+
+
+def _same_name(name: str, wanted: str) -> bool:
+    return " ".join(name.split()).casefold() == wanted.casefold()
 
 
 def _clock(ts: float) -> str:

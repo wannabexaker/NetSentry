@@ -39,6 +39,8 @@ Use them in anything you touch.
   show: one emoji of its own (never a state emoji), then what it shows (noun
   phrase: `📺 Saved YouTube videos`) or does (imperative: `💾 Back up the router
   config now`), ≤ ~35 characters, no colon, no argument syntax.
+- `"unlisted_with": "x"` keeps an older command working without listing it while
+  `/x` exists (`/apps` next to `/integrations`).
 - Typed forms go in an optional `"usage"` key; only `/help` shows them. A bare
   command always opens buttons; a typed form that misses its argument says in
   one sentence what to tap or type, never `Usage: …`.
@@ -75,7 +77,8 @@ Use them in anything you touch.
 - `🔄 Refresh` redraws; `🔁 Try again` repeats a failed action. Top-level
   screens end in `[🏠 Menu]`; screens with a parent in `[⬅ Back] [🏠 Menu]`.
   A screen opened from another plugin's screen gets its Back from the caller
-  (Settings → Guest WiFi schedule).
+  (Settings → Guest WiFi schedule). The main screen of an integration ends in
+  `ui.integrations_row(ctx)` → `[⬅ Integrations] [🏠 Menu]`.
 - A plugin whose command asks its own question lists it in
   `Plugin.CONFIRMS_ITSELF`; the bot's generic confirmation then skips it.
 

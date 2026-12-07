@@ -58,7 +58,7 @@ from ..core.pc_agent import (
     PcAgent,
     parse_utc,
 )
-from ..core.plugin import HealthCheck, Plugin, ScheduledTask
+from ..core.plugin import HealthCheck, Integration, Plugin, ScheduledTask
 
 ICON = "🪟"
 OFF_ICON, FREE_ICON, USED_ICON, UNKNOWN_ICON = "⚪", "🟢", "🟠", "❔"
@@ -486,6 +486,30 @@ class AnyDeskPlugin(Plugin):
                     "does not know")
         return FREE_ICON, "available, nobody connected", ""
 
+    def _stale(self, age: float) -> bool:
+        return age > max(_STALE_S, 180.0 * self._poll_minutes)
+
+    def integrations(self) -> list[Integration]:
+        """From the last look, without anybody's id or name."""
+        if self._agent() is None:
+            return []
+        known = self._read()
+        icon, words, why = self._verdict(known)
+        look = self._look
+        age = self._now() - look[0] if look is not None else 0.0
+        state = {OFF_ICON: "off", FREE_ICON: "ok", USED_ICON: "ok"}.get(icon, "unknown")
+        if self._stale(age):
+            state, summary = "unknown", f"not known, last look {ui.ago(age)}"
+        elif state == "unknown":
+            summary = f"{words}, {why}"
+        elif look is not None and look[2] is not None and any(
+                s.dir == "in" and not self._name(known, s.peer) for s in look[2].active or ()):
+            state, summary = "attention", f"in use by an unknown device, {ui.ago(age)}"
+        else:
+            summary = f"{words}, {ui.ago(age)}"
+        return [Integration("anydesk", f"AnyDesk on {self._pc()}", ICON, state, summary,
+                            self._cb("h"))]
+
     def pc_line(self) -> str:
         """One line for `/pc`, from the last look (never asks the PC)."""
         try:
@@ -503,7 +527,7 @@ class AnyDeskPlugin(Plugin):
         if look is None:
             return f"{ICON} AnyDesk: {icon} {words} yet"
         age = self._now() - look[0]
-        if age > max(_STALE_S, 180.0 * self._poll_minutes):
+        if self._stale(age):
             return f"{ICON} AnyDesk: {UNKNOWN_ICON} not known · last look {ui.ago(age)}"
         if icon == USED_ICON and look[2] is not None and look[2].active:
             first = look[2].active[0]
@@ -850,11 +874,12 @@ class AnyDeskPlugin(Plugin):
     def _not_set_up(self) -> Screen:
         return (ui.title(ICON, "AnyDesk", "not set up") + "\nNo PC is set up. AnyDesk is watched "
                 "through the workstation plugin: give it host, user and ssh_key "
-                "(docs/WORKSTATION.md).", [ui.nav_row()])
+                "(docs/WORKSTATION.md).", [ui.integrations_row(self.ctx)])
 
     def _back_rows(self, *extra: list) -> list:
         return ui.rows(*extra, [ui.refresh_button(self._cb("h")),
-                                ui.button("⬅ PC", "workstation:v")], ui.nav_row()) or []
+                                ui.button("⬅ PC", "workstation:v")],
+                       ui.integrations_row(self.ctx)) or []
 
     def _fresh_main(self) -> Screen:
         self._take_look()
@@ -890,6 +915,9 @@ class AnyDeskPlugin(Plugin):
             lines += self._fact_lines(state, st)
         if state.get("settings_new"):
             lines.append(f"{ui.ATTENTION} The protection settings changed. See ⚙ Protection.")
+        lines += ui.integration_note(self.ctx, "NetSentry can look and switch AnyDesk off for a "
+                                               "while. It cannot connect through it or change "
+                                               "its settings.")
         return "\n".join(lines), self._main_rows(state, st)
 
     def _fact_lines(self, state: State, st: AnyDeskStatus) -> list[str]:

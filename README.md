@@ -55,6 +55,7 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 - Backups of NetSentry's own config, vault and plugin state, weekly and on demand
 - Uptime and version checks of self-hosted web apps through their `/healthz` endpoints
 - Read-only JSON answers (`status`, `findings`, `alerts`, `health`) for another program, over SSH with a key pinned to one script
+- Integrations: every connected program and machine with its state in one screen, and new ones added from there; a check that Home Assistant runs
 - Connected apps: programs on your other Tailscale machines show the cards you ticked, through a separate sandboxed service; connected with a code and one tap, removed with another
 
 ### Extras
@@ -80,13 +81,13 @@ NetSentry puts a MikroTik router, Pi-hole and the Raspberry Pi it runs on behind
 | `core.config` | YAML loader, placeholder expansion, fail-fast validation |
 | `core.scheduler` | APScheduler wrapper, 5-field cron, owner overrides persisted on disk |
 | `core.events` | In-process pub/sub between plugins |
-| `core.plugin` | Base class: `on_load`, `on_command`, `on_callback`, `on_event`, `scheduled_tasks`, `health`, `card` |
+| `core.plugin` | Base class: `on_load`, `on_command`, `on_callback`, `on_event`, `scheduled_tasks`, `health`, `card`, `integrations` |
 | `plugins.telegram_bot` | Long-poll loop, chat whitelist, `setMyCommands` from every plugin's `COMMANDS` |
 | `plugins.threat_detector` | DNS, ARP, exposure and config-drift detectors, threat feeds, findings store and reports |
 | `plugins.wifi_monitor` | Monitor-mode capture; findings handed to `threat_detector` |
 | `plugins.lan_dashboard` | Flask HTTP dashboard |
 | `plugins.locator` | Position estimate and floor-map rendering; sensor firmware in `firmware/locator-sensor/` |
-| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `connected_apps`, `workstation`, `ai_control`, `anydesk`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
+| Single-file plugins | `router_info`, `lan_scanner`, `security_actions`, `guest_wifi_rotator`, `channel_scan`, `config_backup`, `health_monitor`, `traffic_report`, `morning_briefing`, `pihole_stats`, `speedtest`, `who_asked`, `privacy`, `self_check`, `menu`, `settings`, `power`, `maintenance`, `self_backup`, `site_watch`, `access`, `read_access`, `integrations`, `connected_apps`, `home_assistant`, `workstation`, `ai_control`, `anydesk`, `remote_keyboard`, `youtube_bookmarks`, `github_explorer` |
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md), [docs/PLUGINS.md](docs/PLUGINS.md).
 
@@ -204,7 +205,8 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/health` | `self_check` | NetSentry health checks, problems first |
 | `/sites` | `site_watch` | Web apps up or down, version, response time |
 | `/access` | `access` | How to reach and manage this host; steps to add a computer |
-| `/apps` | `connected_apps` | Connected apps: connect, change what they see, pause, remove ([guide](docs/CONNECTED_APPS.md)) |
+| `/integrations` | `integrations` | Connected programs and machines: state, open, add ([connecting an app](docs/CONNECTED_APPS.md)) |
+| `/apps` | `connected_apps` | The same screen; without the `integrations` plugin, the connected apps only |
 | `/settings` | `settings` | Job schedules and notification mode |
 | `/internet` | `device_modes` | Internet per device: home only, filtered, quarantine, online for a while ([guide](docs/DEVICE_MODES.md)) |
 | `/energy` | `energy` | Smart-plug energy and cost, measure a device, alerts ([guide](docs/ENERGY.md)) |

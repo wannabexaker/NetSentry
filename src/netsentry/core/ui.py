@@ -260,6 +260,22 @@ def nav_row(back_data: str | None = None, *, home: bool = True) -> list[dict[str
     return row
 
 
+def integrations_row(ctx: Any, back_data: str = "integrations:l", *,
+                     home: bool = True) -> list[dict[str, str]]:
+    """Last row of an integration's main screen: ``[⬅ Integrations] [🏠 Menu]``;
+    only the menu when the integrations plugin is not loaded."""
+    row = nav_row(home=home)
+    if plugin_named(ctx, "integrations") is not None:
+        row.insert(0, button("⬅ Integrations", back_data))
+    return row
+
+
+def integration_note(ctx: Any, text: str) -> list[str]:
+    """What NetSentry may do there, as the last lines of an integration's main
+    screen ([] when the integrations plugin is not loaded)."""
+    return ["", text] if plugin_named(ctx, "integrations") is not None else []
+
+
 def refresh_button(data: str) -> dict[str, str]:
     return button("🔄 Refresh", data)
 

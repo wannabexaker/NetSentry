@@ -26,6 +26,9 @@ class TelegramBotPlugin(Plugin):
         {"command": "help", "description": "❔ Every command and how to type it"},
     ]
 
+    # Commands that run but are not listed (COMMANDS key "unlisted_with").
+    unlisted: frozenset[str] = frozenset()
+
     def on_load(self) -> None:
         # State file: last seen update_id
         self._state_file = Path(self.ctx.state_dir) / "update_id"
@@ -72,6 +75,8 @@ class TelegramBotPlugin(Plugin):
         """Collect every plugin's commands; build command→plugin map."""
         combined: list[dict[str, str]] = []
         seen: set[str] = set()
+        unlisted: set[str] = set()
+        names = {c["command"] for p in all_plugins for c in getattr(p, "COMMANDS", []) or []}
         for p in all_plugins:
             for c in getattr(p, "COMMANDS", []) or []:
                 name = c["command"]
@@ -79,8 +84,12 @@ class TelegramBotPlugin(Plugin):
                     self.log.warning("Duplicate command /%s (plugin %s)", name, p.ctx.name)
                     continue
                 seen.add(name)
-                combined.append({"command": name, "description": c["description"]})
                 self._command_map[f"/{name}"] = p
+                if c.get("unlisted_with") in names:
+                    unlisted.add(f"/{name}")
+                else:
+                    combined.append({"command": name, "description": c["description"]})
+        self.unlisted = frozenset(unlisted)
         # Register with Telegram so the slash-menu shows up nicely
         if self._tg:
             ok = self._tg.set_commands(combined)
@@ -353,9 +362,11 @@ class TelegramBotPlugin(Plugin):
         self._send_help(chat_id, note=note)
 
     def command_catalog(self) -> list[tuple[str, str, str]]:
-        """Every registered command as ``(command, description, plugin_name)``."""
+        """Every listed command as ``(command, description, plugin_name)``."""
         out = []
         for cmd, plugin in self._command_map.items():
+            if cmd in self.unlisted:
+                continue
             desc = next((c["description"] for c in plugin.COMMANDS
                          if f"/{c['command']}" == cmd), "")
             out.append((cmd, desc, plugin.ctx.name))
@@ -418,7 +429,7 @@ class TelegramBotPlugin(Plugin):
 
     def _send_help(self, chat_id: int, note: str = "") -> None:
         """Every command, and the one place that shows how to type them."""
-        entries = dict(self._command_map)
+        entries = {c: p for c, p in self._command_map.items() if c not in self.unlisted}
         commands = sorted(set(entries) | {"/help"})
         lines = ([note, ""] if note else []) + [
             ui.title("❔", "NetSentry commands", str(len(commands)))]

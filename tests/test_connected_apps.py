@@ -23,6 +23,7 @@ from netsentry.core.plugin import Card, PluginContext
 from netsentry.plugins import connected_apps
 from netsentry.plugins.access import AccessPlugin
 from netsentry.plugins.connected_apps import CHECK_EXPORT, CHECK_SERVICE, ConnectedAppsPlugin
+from netsentry.plugins.integrations import IntegrationsPlugin
 from read_service_kit import (
     FRIEND,
     IDS,
@@ -134,7 +135,18 @@ class Home:
 
     def send(self, data: str) -> None:
         assert len(data.encode()) <= 64
-        self.plugin.on_callback(data, CHAT, MESSAGE, "cb")
+        target = next(p for p in self.plugin.ctx._all_plugins  # type: ignore[attr-defined]
+                      if p.ctx.name == data.split(":")[0])
+        target.on_callback(data, CHAT, MESSAGE, "cb")
+
+    def with_integrations(self) -> None:
+        ctx = PluginContext(
+            name="integrations", config={}, router=SimpleNamespace(), notifier=self.said,  # type: ignore[arg-type]
+            vault=SimpleNamespace(), logger=logging.getLogger("test.integrations"),  # type: ignore[arg-type]
+            state_dir=str(self.state))
+        plugins = self.plugin.ctx._all_plugins  # type: ignore[attr-defined]
+        plugins.append(IntegrationsPlugin(ctx))
+        ctx._all_plugins = plugins  # type: ignore[attr-defined]
 
     def open_code(self, *extra: str) -> str:
         self.plugin.on_command("/apps", "", CHAT)
@@ -758,6 +770,125 @@ def test_nothing_secret_is_logged(home: Home, caplog) -> None:
     home.look()
     for secret in (code, code.replace("-", ""), TOKEN, sha(TOKEN), BOT_SECRET):
         assert secret not in caplog.text
+
+
+# ─── from /integrations ──────────────────────────────────────────────
+
+def _code(home: Home) -> str:
+    found = re.search(r"<code>([A-Z0-9]{4}-[A-Z0-9]{4})</code>", home.said.screen[0])
+    assert found, home.text
+    return found[1]
+
+
+def test_add_ai_mission_control_in_one_message(home: Home) -> None:
+    home.with_integrations()
+    home.plugin.on_command("/apps", "", CHAT)
+    assert home.text.startswith("🧩 Integrations") and "Nothing is connected yet." in home.text
+    home.tap("➕ Add")
+    assert home.labels()[:2] == ["🤖 AI Mission Control", "🔗 Another app"]
+    home.tap("AI Mission Control")
+    assert home.text.startswith("➕ Connect AI Mission Control — what may it see?")
+    home.tap("Back")
+    assert home.text.startswith("➕ Integrations — add")
+    home.tap("AI Mission Control")
+    home.tap("Energy")
+    home.tap("Get the code")
+    assert "In AI Mission Control, connect to NetSentry: choose the machine host " \
+           "(port 8790) and type this code:" in home.text
+    _, pending = home.service.pair(_code(home), app="AI Mission Control")
+    assert home.look()
+    assert home.text.startswith("AI Mission Control on pc wants to see: ")
+    assert f"Number: {pending['Number']}" in home.text and "calls itself" not in home.text
+    home.tap("Allow")
+    assert "✅ AI Mission Control on pc is connected." in home.text
+    assert "It can only look at these cards." in home.text
+    assert home.get() == (200, ["health", "findings", "energy"])
+    home.tap("Back")
+    assert "✅ AI Mission Control on pc — connected, not used yet" in home.text
+    home.service.api.flush()
+    home.tap("Refresh")
+    assert "✅ AI Mission Control on pc — last used just now" in home.text
+    home.tap("AI Mission Control on pc")
+    home.tap("Pause")
+    home.tap("Back")
+    assert "⏸ AI Mission Control on pc — paused" in home.text and home.said.sent == 1
+    home.tap("AI Mission Control on pc")
+    home.tap("Remove…")
+    home.tap("Yes, remove")
+    home.tap("⬅ Integrations")
+    assert "Nothing is connected yet." in home.text and home.get() == (401, "unknown-token")
+
+
+@pytest.mark.parametrize("name", ["Other", "Mission Control", "<b>AI Mission Control</b>",
+                                  "\u0410I Mission Control"])
+def test_another_name_than_chosen_is_said(home: Home, name: str) -> None:
+    home.with_integrations()
+    home.send("integrations:a")
+    home.tap("AI Mission Control")
+    home.tap("Get the code")
+    _, pending = home.service.pair(_code(home), app=name)
+    assert home.look()
+    assert home.text.startswith(f"{name} on pc wants to see: ")
+    assert f"⚠️ You chose AI Mission Control, but this app calls itself “{name}”." in home.text
+    assert pending["Number"] in home.text and "<b>AI" not in home.said.screen[0]
+    home.tap("Refuse")
+    assert home.plugin._list.apps == ()
+    home.tap("➕ Connect AI Mission Control")           # the same choice again
+    assert home.text.startswith("➕ Connect AI Mission Control")
+
+
+def test_another_app_may_have_any_name(home: Home) -> None:
+    home.with_integrations()
+    home.send("integrations:a")
+    home.tap("Another app")
+    assert home.text.startswith("➕ Connect an app")
+    home.tap("Get the code")
+    assert "In the app, choose the machine host" in home.text
+    home.service.pair(_code(home), app="Desk clock")
+    assert home.look() and "calls itself" not in home.text
+    home.tap("Refuse")
+    home.tap("Back")
+    assert home.text.startswith("🧩 Integrations")
+
+
+def test_old_buttons_work_next_to_integrations(home: Home) -> None:
+    app_id = home.connect()
+    home.with_integrations()
+    for data, start in (("l", "🔗 Connected apps — 1"), ("n", "➕ Connect an app"),
+                        (f"a:{app_id}", "🟢 Mission Control — on pc"), ("z", "🗑 Remove")):
+        home.send(f"connected_apps:{data}")
+        assert home.text.startswith(start)
+    home.send(f"connected_apps:a:{app_id}")
+    home.tap("All connected apps")
+    assert "🗑 Remove all…" in home.labels()
+    home.tap("⬅ Integrations")
+    assert home.text.startswith("🧩 Integrations")
+
+
+def test_the_list_after_a_restore_is_reached_from_integrations(home: Home) -> None:
+    home.connect()
+    for path in (home.dir / "export").iterdir():
+        path.unlink()
+    home.load()
+    home.with_integrations()
+    home.plugin.on_command("/apps", "", CHAT)
+    assert "⚠️ Connected apps — all paused, is the list still right?" in home.text
+    assert "⏸ Mission Control on pc — paused" in home.text
+    home.tap("➕ Add")
+    home.tap("AI Mission Control")
+    assert "Confirm the list first" in home.text and home.get() == (403, "paused")
+    home.tap("Keep this list")
+    home.plugin.tick()
+    assert home.get()[0] == 200
+
+
+def test_integrations_says_when_the_read_service_is_silent(home: Home) -> None:
+    home.connect()
+    home.with_integrations()
+    home.clock.now += 181
+    home.plugin.on_command("/apps", "", CHAT)
+    assert "⚠️ Connected apps — the read service is not running" in home.text
+    assert "⚠️ Mission Control on pc — gets no answers now" in home.text
 
 
 def test_codes_have_no_look_alikes() -> None:

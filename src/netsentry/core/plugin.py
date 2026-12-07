@@ -12,6 +12,8 @@ The base class declares the lifecycle:
     plugin.scheduled_tasks()   — returns list of (cron, callable) to register
     plugin.health()            — "am I actually working?" for /health + watchdog
     plugin.card()              — a short summary for connected apps (or None)
+    plugin.integrations()      — the programs and machines it is connected to
+    plugin.integration_offers() — what it can connect with a tap
 
 A plugin only needs to override the methods it uses.
 """
@@ -98,6 +100,25 @@ class Card:
     updated: float | None = None             # when this was last known to be true
 
 
+@dataclass(frozen=True)
+class Integration:
+    """One connection to another program or machine, for `/integrations`."""
+    id: str
+    title: str
+    icon: str
+    state: str                               # ok | attention | bad | off | unknown
+    summary: str                             # one short line; the last known state
+    open: str                                # callback_data of its screen
+
+
+@dataclass(frozen=True)
+class IntegrationOffer:
+    """Something `/integrations` → Add can really connect with a tap."""
+    title: str
+    icon: str
+    open: str                                # callback_data that starts it
+
+
 class Plugin(ABC):
     """Base class for NetSentry plugins."""
 
@@ -105,7 +126,8 @@ class Plugin(ABC):
     # Format: [{"command": "rotate", "description": "🎲 New Guest WiFi password now"}]
     # The description is what Telegram's "/" list and the /menu buttons show:
     # what it shows or does, one emoji of its own, no argument syntax. Typed
-    # forms go in an optional "usage" key, which only /help shows.
+    # forms go in an optional "usage" key, which only /help shows. A command
+    # with "unlisted_with": "x" still works when /x exists, but is not listed.
     COMMANDS: list[dict[str, str]] = []
 
     # Commands that ask their own, clearer "are you sure?" question. The bot's
@@ -167,3 +189,16 @@ class Plugin(ABC):
         or router call, never raises. None = nothing to show (not configured).
         """
         return None
+
+    def integrations(self) -> list[Integration]:
+        """The connections this plugin has, with their last known state.
+
+        Asked each time the list is opened: no network or router call. [] = none,
+        or not configured. The screen behind ``open`` ends in
+        ``ui.integrations_row``.
+        """
+        return []
+
+    def integration_offers(self) -> list[IntegrationOffer]:
+        """What the owner can connect from here with buttons, right now."""
+        return []

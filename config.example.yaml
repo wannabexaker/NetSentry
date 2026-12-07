@@ -145,7 +145,19 @@ plugins:
     config:                           # tools/read-agent/README.md, contract: docs/READ_ACCESS.md
       interval_minutes: 1             # how often the snapshot is rewritten
 
-  - name: connected_apps              # /apps: programs on your other machines may show the
+  - name: integrations                # /integrations: every connected program and machine,
+    enabled: true                     # its state, and where new ones are added
+    config: {}
+
+  - name: home_assistant              # in /integrations: does Home Assistant run? Only checks,
+    enabled: false                    # without a login; controls nothing
+    config:
+      url: http://192.0.2.10:8123     # where this host reaches it
+      link: ""                        # what the button opens on your phone; empty = url
+      interval_minutes: 5
+      timeout_s: 10
+
+  - name: connected_apps              # in /integrations: your other machines may show the
     enabled: false                    # cards you tick (look only, Tailscale only). Install the
     config:                           # read service first: docs/CONNECTED_APPS.md
       dir: /var/lib/netsentry-read    # shared with the read service; without it: off

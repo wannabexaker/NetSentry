@@ -2,6 +2,28 @@
 
 All notable changes to NetSentry.
 
+## [0.48.0] — 2026-12-07
+
+### Added
+
+- **Integrations (`/integrations`)**: every program and machine NetSentry is
+  connected to, in one message, with its last known state: connected apps, Home
+  Assistant, the gaming PC with its AI controls and AnyDesk, HIDway, the remote
+  keyboard. Tap one to open it; each has a way back.
+- **➕ Add** connects AI Mission Control or another app with the same code, number
+  and "Allow?" as before. What needs a change in `config.yaml` says what to do.
+  When you chose AI Mission Control and the app calls itself something else, the
+  question says so.
+- **Home Assistant**: checks every few minutes that it runs, without a login, and
+  opens it with a button. It controls no devices. Off until `url` is set.
+- Plugins can describe their connections: `Plugin.integrations()` and
+  `Plugin.integration_offers()`.
+
+### Changed
+
+- With the new `integrations` plugin enabled, `/apps` opens the same screen and is
+  no longer listed. Without it, everything is as in 0.47.0. Old buttons keep working.
+
 ## [0.47.0] — 2026-12-07
 
 ### Added

@@ -188,10 +188,54 @@ cannot be written.
 |---|---:|---|---|
 | `interval_minutes` | int | `1` | How often the snapshot is rewritten (the agent refuses snapshots older than 10 min) |
 
+## `integrations`
+
+`/integrations` shows every program and machine NetSentry is connected to, one line
+and one button each, with the last known state: ✅ works, ⚠️ needs a look, 🚨 down,
+⏸ off or paused, ❔ not known. It only collects and shows: opening the list asks
+nothing over the network, and the plugin has no state, secrets or config keys.
+
+A plugin describes its connections by returning `Integration(id, title, icon, state,
+summary, open)` items from `integrations()`: only what it already knows, `[]` when it
+is not configured. `open` is the callback data of its own screen, which ends in
+`ui.integrations_row(ctx)`, the way back. A plugin that fails is shown as not known.
+Today: `connected_apps` (one per app), `home_assistant`, `workstation`, `ai_control`,
+`anydesk`, `hidway_ops` and `remote_keyboard`.
+
+**➕ Add** has a button for each `IntegrationOffer(title, icon, open)` that a plugin
+returns from `integration_offers()`: AI Mission Control and Another app
+(`connected_apps`). Integrations that can only be set up in `config.yaml` are listed
+as text with what to do; that table is in the plugin, because a plugin that is not
+enabled is not loaded.
+
+Callback data: `integrations:l` (the list, refresh), `integrations:a` (add).
+
+## `home_assistant`
+
+Checks that Home Assistant runs; part of `/integrations`, no command of its own. Off by
+default, and without `url`. Every `interval_minutes` it asks `<url>/manifest.json`, a
+small file that names the program and needs no login. Up means: HTTP 200 and the file
+says it is Home Assistant. It sends no token, follows no redirect, reads at most 64 KB
+and gives up after `timeout_s`. NetSentry has no login there and controls no devices.
+
+Its screen has the state, a button that opens `link`, and Check now. Telegram refuses a
+button to `localhost`, or to a name without a dot; with such an address there is no
+button until `link` is set. Health: `Home Assistant`, bad after two bad looks in a row;
+the watchdog sends the alert. No state files; neither address is written to the log.
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `url` | string | none | Where this host reaches it, e.g. `http://192.0.2.10:8123`; no user name or password in it |
+| `link` | string | `url` | What the button opens, e.g. its Tailscale address |
+| `interval_minutes` | int | `5` | 1–59 |
+| `timeout_s` | number | `10` | 1–30 |
+
 ## `connected_apps`
 
 Programs on the owner's other Tailscale machines that may show NetSentry's
-cards. Command: `/apps`, buttons only: connect (tick cards, get a code, Allow or
+cards. They are listed and added in `/integrations`; `/apps` opens the same screen and
+is then not listed, or without the `integrations` plugin this plugin's own list.
+Buttons only: connect (tick cards, get a code, Allow or
 Refuse), change an app's cards, pause, resume, remove, remove all. Guide,
 contract and limits: [CONNECTED_APPS.md](CONNECTED_APPS.md). Off by default, and
 without `dir`.
@@ -441,7 +485,8 @@ host — set-up, the page and the security model are in
 [WORKSTATION.md](WORKSTATION.md#remote-keyboard-and-mouse). Off unless the
 plugin is enabled **and** `relay_host` is set (or `transport: local`);
 for UDP, without `key` it sets nothing up unless `allow_plaintext: true`. No
-Telegram command: `/pc` links to the page when nobody is logged in on the PC.
+Telegram command: `/pc` links to the page when nobody is logged in on the PC, and
+`/integrations` has a screen with its state and the link.
 
 Two ways to the relay (`transport`). **Local socket** (relay v0.7.2+, HIDway
 `docs/RELAY.md` "Local socket"): a `SOCK_SEQPACKET` connection to

@@ -76,7 +76,7 @@ from ..core.pc_agent import (
     PcAgent,
     PcStatus,
 )
-from ..core.plugin import HealthCheck, Plugin, ScheduledTask
+from ..core.plugin import HealthCheck, Integration, Plugin, ScheduledTask
 from ..core.tunnel import TunnelKeeper
 
 ICON = "🖥"
@@ -84,6 +84,7 @@ _API_CACHE_S = 60.0          # the dashboard re-reads at most this often
 _WAKE_POLL_S = 10.0
 _SLEEP_CHECKS = (20.0, 20.0, 20.0)     # look whether a "sleep" really happened
 _IDLE_GPU_PCT = 5
+_STALE_S = 900.0             # an older reading no longer says "now" (more when polled rarely)
 _WOKEN_GRACE_S = 1800.0      # "came on" is not news for this long after our own wake
 
 # Display names for the usual services, used only until the PC has said its own.
@@ -184,6 +185,39 @@ class WorkstationPlugin(Plugin):
         if last is None:
             return None
         return last[0], {OK: "on", OFF: "off"}.get(last[1].outcome, "fault")
+
+    def recent_state(self) -> tuple[str, str]:
+        """The last reading as ``on``/``off``/``fault`` and how long ago it was;
+        ``unknown`` and why when there is none or it is old. Never asks the PC."""
+        reading = self.last_reading()
+        if reading is None:
+            return "unknown", "not checked yet"
+        age = self._now() - reading[0]
+        if age > max(_STALE_S, 180.0 * self._poll_minutes):
+            return "unknown", f"last look {ui.ago(age)}"
+        return reading[1], ui.ago(age)
+
+    def launcher_answered(self) -> bool:
+        """At the last reading the PC could read its AI launcher."""
+        status = self._last[2] if self._last is not None else None
+        return status is not None and not status.error
+
+    def integrations(self) -> list[Integration]:
+        if self._agent is None and not self._setup_error:
+            return []
+        if self._agent is None:
+            state, summary = "attention", "its settings in config.yaml are not usable"
+        else:
+            now, when = self.recent_state()
+            state, summary = {
+                "on": ("ok", f"on, {when}"), "off": ("off", f"off or asleep, {when}"),
+                "fault": ("attention", f"answered, but something is wrong, {when}"),
+            }.get(now, ("unknown", f"not known, {when}"))
+        return [Integration("pc", self._label, ICON, state, summary, f"{self.ctx.name}:v")]
+
+    def _may(self) -> list[str]:
+        return ui.integration_note(self.ctx, "NetSentry can only use a fixed list of actions on "
+                                             "this PC. It cannot open files or run other commands.")
 
     def _anydesk(self) -> tuple[str, list]:
         """The anydesk plugin's one line, from its last look, and the way to it."""
@@ -343,7 +377,7 @@ class WorkstationPlugin(Plugin):
         why = (f"The config is not usable ({self._setup_error})." if self._setup_error
                else "Add host, user and ssh_key to the workstation plugin's config.")
         return (ui.title(ICON, self._label, "not set up") + f"\n{why}\n"
-                "How to set it up is in docs/WORKSTATION.md.", [ui.nav_row()])
+                "How to set it up is in docs/WORKSTATION.md.", [ui.integrations_row(self.ctx)])
 
     def _screen(self, reply: AgentReply, status: PcStatus | None,
                 note: str = "") -> tuple[str, list]:
@@ -365,13 +399,13 @@ class WorkstationPlugin(Plugin):
                 lines.append("Wake-on-LAN is not set up, so it can only be switched on "
                              "by hand.")
             rows.append([ui.refresh_button(f"{name}:v")])
-            rows.append(ui.nav_row())
-            return top + "\n".join(lines), rows
+            rows.append(ui.integrations_row(self.ctx))
+            return top + "\n".join(lines + self._may()), rows
         return top + "\n".join([
             ui.title(ICON, self._label, f"{ui.ATTENTION} not answering as expected"),
             f"Something is wrong with the connection: {reply.detail or 'unknown'}.",
             "Nothing was changed. Details are in the log; the set-up is in "
-            "docs/WORKSTATION.md."]), [[ui.refresh_button(f"{name}:v")], ui.nav_row()]
+            "docs/WORKSTATION.md."]), [[ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)]
 
     def _on_screen(self, st: PcStatus) -> tuple[str, list]:
         name = self.ctx.name
@@ -402,8 +436,8 @@ class WorkstationPlugin(Plugin):
                      ui.button("⏻ Shut down", f"{name}:ask:shutdown"),
                      ui.button("🔁 Restart", f"{name}:ask:restart")])
         rows.append([ui.refresh_button(f"{name}:v")])
-        rows.append(ui.nav_row())
-        return "\n".join(lines), ui.rows(*rows) or []
+        rows.append(ui.integrations_row(self.ctx))
+        return "\n".join(lines + self._may()), ui.rows(*rows) or []
 
     @staticmethod
     def _reading_lines(st: PcStatus) -> list[str]:
@@ -472,12 +506,12 @@ class WorkstationPlugin(Plugin):
             self._show(chat_id, message_id,
                        f"{ui.CANCELLED} {self._label} did not answer — it seems to be off "
                        "or asleep already. Nothing was sent.",
-                       [[ui.refresh_button(f"{name}:v")], ui.nav_row()])
+                       [[ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)])
             return
         if not reply.ok:
             self._show(chat_id, message_id,
                        f"{ui.FAILED} {self._label} did NOT {verb} — {reply.detail}. "
-                       "It is still on.", [[ui.refresh_button(f"{name}:v")], ui.nav_row()])
+                       "It is still on.", [[ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)])
             return
         self.log.warning("PC %s requested from chat %s", what, chat_id)
         if what == "sleep":
@@ -504,12 +538,12 @@ class WorkstationPlugin(Plugin):
             if reply.outcome == OFF:
                 self._show(chat_id, message_id,
                            f"😴 {self._label} is asleep — it no longer answers.",
-                           ui.rows(wake, [ui.refresh_button(f"{name}:v")], ui.nav_row()) or [])
+                           ui.rows(wake, [ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)) or [])
                 return
         self._show(chat_id, message_id,
                    f"{ui.ATTENTION} {self._label} was asked to sleep but still answers — "
                    "something on it keeps it awake.",
-                   [[ui.refresh_button(f"{name}:v")], ui.nav_row()])
+                   [[ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)])
 
     def _abort(self, chat_id: int, message_id: int) -> None:
         assert self._agent is not None
@@ -522,7 +556,7 @@ class WorkstationPlugin(Plugin):
         else:
             text = f"{ui.FAILED} NOT cancelled — {reply.detail}. It may still switch off."
         self._show(chat_id, message_id, text,
-                   [[ui.refresh_button(f"{name}:v")], ui.nav_row()])
+                   [[ui.refresh_button(f"{name}:v")], ui.integrations_row(self.ctx)])
 
     # ─── wake, and start an agent on a cold PC ───────────────────
 
@@ -548,7 +582,7 @@ class WorkstationPlugin(Plugin):
             self._show(chat_id, message_id,
                        f"{ui.FAILED} That did not finish — something went wrong inside "
                        "NetSentry. Details are in its log.",
-                       [[ui.refresh_button(f"{self.ctx.name}:v")], ui.nav_row()])
+                       [[ui.refresh_button(f"{self.ctx.name}:v")], ui.integrations_row(self.ctx)])
         finally:
             with self._lock:
                 self._busy = False
@@ -561,7 +595,7 @@ class WorkstationPlugin(Plugin):
         what = f"{label} was NOT started" if service_id else "Nothing was started"
         retry = f"{name}:go:{service_id}" if service_id else f"{name}:wake"
         again = [[ui.button("🔁 Try again", retry), ui.refresh_button(f"{name}:v")],
-                 ui.nav_row()]
+                 ui.integrations_row(self.ctx)]
         reply, status = self._fetch()
         woke = ""
         if reply.outcome == OFF:
@@ -644,7 +678,7 @@ class WorkstationPlugin(Plugin):
                 ui.rows(ui.url_row(("⌨️ Open remote keyboard", self._keyboard_link())),
                         [ui.button(f"🤖 Start {label}", f"{name}:go:{service_id}"),
                          ui.refresh_button(f"{name}:v")],
-                        ui.nav_row()) or [])
+                        ui.integrations_row(self.ctx)) or [])
             return
         self._show(chat_id, message_id, f"{top}{ui.WORKING} Starting {label}…", [])
         reply = self._agent.start(service_id)

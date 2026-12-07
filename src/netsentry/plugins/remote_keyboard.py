@@ -8,7 +8,8 @@ screen and in the BIOS too. The rules — disarmed by default, an idle
 timeout, allow-lists, a rate limit, no stuck keys, never fighting the owner's
 own HIDway client — live in ``core/remote_input.py``. Keystrokes never go
 through Telegram and are never logged or stored. Set-up and the security model:
-docs/WORKSTATION.md, "Remote keyboard".
+docs/WORKSTATION.md, "Remote keyboard". `/integrations` has a small screen with
+its state and the way to the page.
 
 Off unless configured: the plugin must be enabled AND ``relay_host`` set (or
 ``transport: local``).
@@ -38,11 +39,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..core import ui
 from ..core.hidway import DEFAULT_LOCAL_SOCKET, HidwayError, HidwayRelay, parse_key
-from ..core.plugin import HealthCheck, Plugin
+from ..core.plugin import HealthCheck, Integration, Plugin
 from ..core.remote_input import RemoteInput
 
 HEALTH_NAME = "Remote keyboard"
+ICON = "⌨️"
 
 
 class RemoteKeyboardPlugin(Plugin):
@@ -126,6 +129,28 @@ class RemoteKeyboardPlugin(Plugin):
                 "Pico not connected" if view.serial_open is False else "Pico unknown")
         via = f" ({view.transport})" if view.transport else ""
         return [HealthCheck(HEALTH_NAME, True, f"relay running{via}, {pico}")]
+
+
+    def integrations(self) -> list[Integration]:
+        """The same passive look as :meth:`health`."""
+        return [Integration("remote_keyboard", HEALTH_NAME, ICON, "ok" if c.ok else "attention",
+                            c.detail, f"{self.ctx.name}:v") for c in self.health()]
+
+    def on_callback(self, data: str, chat_id: int, message_id: int,
+                    callback_id: str) -> None:
+        # remote_keyboard:v (the screen, refresh)
+        self.notifier.answer_callback(callback_id, "")
+        check = next(iter(self.health()), HealthCheck(HEALTH_NAME, False, "not set up"))
+        text = "\n".join([
+            ui.title(ICON, HEALTH_NAME, f"{ui.OK} ready" if check.ok else f"{ui.ATTENTION} not ready"),
+            f"{check.detail[:1].upper()}{check.detail[1:]}.",
+            "Types and moves the mouse on the PC from the dashboard's Remote page, through HIDway. "
+            "It is off until you switch it on there. Nothing is typed through Telegram."])
+        dash = ui.plugin_named(self.ctx, "lan_dashboard")
+        link = dash.deep_link("/remote") if dash is not None and self.configured else ""
+        self.notifier.edit_message(chat_id, message_id, text, buttons=ui.rows(
+            ui.url_row((f"{ICON} Open remote keyboard", link)),
+            [ui.refresh_button(f"{self.ctx.name}:v")], ui.integrations_row(self.ctx)))
 
 
 PLUGIN = RemoteKeyboardPlugin

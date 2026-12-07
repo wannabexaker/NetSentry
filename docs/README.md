@@ -41,7 +41,7 @@ new host and Operations for an existing deployment.
 - [Plugins](PLUGINS.md) — commands, config defaults, schedules, and state.
 - [Read access](READ_ACCESS.md) — the read-only JSON contract another program
   may query over a pinned SSH key.
-- [Connected apps](CONNECTED_APPS.md) — `/apps`: programs on your other machines
-  that show NetSentry's cards; set-up, the HTTP contract for app authors, limits.
+- [Connected apps](CONNECTED_APPS.md) — `/integrations` → Add: programs on your other
+  machines that show NetSentry's cards; set-up, the HTTP contract for app authors, limits.
 - [Telegram UI conventions](UI.md) — how every message and button should look.
 - [Changelog](../CHANGELOG.md) — release history.

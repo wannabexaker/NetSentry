@@ -7,7 +7,7 @@ with the commands to check, restart and follow it, where the code, config,
 vault, state and backups live, and whether the router (and, when configured,
 the gaming PC and the HIDway relay) answer from here. Buttons open the
 dashboard and reuse /health, /snapshot and /restart when those are loaded. One
-line counts the connected apps (/apps), which may only read.
+line counts the connected apps (/integrations, /apps), which may only read.
 `➕ New computer` lists the steps to give another computer ssh access.
 
 What it never shows: keys, tokens, passwords, vault values, chat ids, the
@@ -325,8 +325,11 @@ class AccessPlugin(Plugin):
             cells.append(ui.url_button("🖥 Dashboard", link))
         if ui.plugin_named(self.ctx, "self_check") is not None:
             cells.append(ui.button("🩺 Health", "self_check:full"))
+        hub = ui.plugin_named(self.ctx, "integrations") is not None
         cells += ui.command_row(self.ctx, ("🗄 Back up now", "/snapshot"),
-                                ("🔁 Restart…", "/restart"), ("🔗 Connected apps", "/apps"))
+                                ("🔁 Restart…", "/restart"),
+                                ("🧩 Integrations", "/integrations") if hub
+                                else ("🔗 Connected apps", "/apps"))
         cells += [ui.button("➕ New computer", f"{name}:new"), ui.refresh_button(f"{name}:r")]
         return [cells[i:i + 2] for i in range(0, len(cells), 2)] + [ui.nav_row()]
 

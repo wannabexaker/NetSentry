@@ -25,7 +25,8 @@ _CATEGORIES: list[tuple[str, str, tuple[str, ...]]] = [
                            "device_modes", "security_actions",
                            "wifi_monitor")),
     ("guest", "📶 Guest WiFi", ("guest_wifi_rotator",)),
-    ("sys", "🩺 System", ("self_check", "site_watch", "access", "connected_apps", "settings",
+    ("sys", "🩺 System", ("self_check", "site_watch", "access", "integrations", "connected_apps",
+                         "settings",
                          "power", "maintenance",
                          "workstation", "hidway_ops",
                          "ai_control", "anydesk",
@@ -62,7 +63,7 @@ class MenuPlugin(Plugin):
         elif verb == "r":
             bot = self._bot()
             known = {cmd for cmd, _, _ in self._catalog()}
-            if bot is None or arg not in known:
+            if bot is None or (arg not in known and arg not in bot.unlisted):
                 ack("Not available")
                 return
             ack(arg)

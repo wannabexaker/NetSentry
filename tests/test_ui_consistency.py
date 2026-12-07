@@ -23,6 +23,8 @@ from netsentry.plugins.dns_privacy import DnsPrivacyPlugin
 from netsentry.plugins.energy import EnergyPlugin
 from netsentry.plugins.github_explorer import GithubExplorerPlugin
 from netsentry.plugins.guest_wifi_rotator import GuestWifiRotatorPlugin
+from netsentry.plugins.home_assistant import HomeAssistantPlugin
+from netsentry.plugins.integrations import IntegrationsPlugin
 from netsentry.plugins.lan_dashboard import LanDashboardPlugin
 from netsentry.plugins.lan_scanner import LanScannerPlugin
 from netsentry.plugins.locator import LocatorPlugin
@@ -53,7 +55,7 @@ ALL_PLUGIN_CLASSES = [
     AccessPlugin, AiControlPlugin, AnyDeskPlugin, ChannelScanPlugin, ConfigBackupPlugin,
     ConnectedAppsPlugin,
     DeviceModesPlugin, DnsPrivacyPlugin, EnergyPlugin,
-    GithubExplorerPlugin, HidwayOpsPlugin,
+    GithubExplorerPlugin, HidwayOpsPlugin, HomeAssistantPlugin, IntegrationsPlugin,
     GuestWifiRotatorPlugin,
     LanDashboardPlugin, LanScannerPlugin, LocatorPlugin, MaintenancePlugin, MenuPlugin,
     PiholeStatsPlugin,

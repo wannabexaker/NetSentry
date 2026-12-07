@@ -48,7 +48,7 @@ from ..core.pc_agent import (
     PcAgent,
     page_slug,
 )
-from ..core.plugin import Plugin
+from ..core.plugin import Integration, Plugin
 
 ICON = "🤖"
 TITLE = "AI Mission Control"
@@ -96,6 +96,23 @@ class AiControlPlugin(Plugin):
     def _can_wake(self) -> bool:
         return getattr(self._workstation(), "can_wake", False) is True
 
+    def integrations(self) -> list[Integration]:
+        """From the workstation plugin's last reading of the PC."""
+        if self._agent() is None:
+            return []
+        station = self._workstation()
+        now, when = station.recent_state()
+        if now == "on":
+            state, summary = ("ok", f"ready, {when}") if station.launcher_answered() else (
+                "attention", f"the PC could not read {TITLE}, {when}")
+        elif now == "off":
+            state, summary = "off", "the PC is off or asleep"
+        else:
+            state, summary = "unknown", ("not known, the PC does not answer as expected"
+                                         if now == "fault" else f"not known, {when}")
+        return [Integration("ai_control", f"AI controls on {station.label}", ICON, state, summary,
+                            self._cb("h"))]
+
     # ─── Telegram ────────────────────────────────────────────────
 
     def on_command(self, command: str, args: str, chat_id: int) -> None:
@@ -116,7 +133,9 @@ class AiControlPlugin(Plugin):
         # am (agents) | ag:<tag>:<i> (an agent's models) | s:<service>:1|0 |
         # o:<agent>:1|0 (open: start + share / close) | xa (ask: stop all) | xy (stop all) | g:1|0 (game mode) |
         # ld:<tag>:<i> (load) | ul (unload) | us:<tag>:<agent i>:<model i> |
-        # sh:<tag>:<page i>:1|0 (share a page over Tailscale, or stop)
+        # sh:<tag>:<page i>:1|0 (share a page over Tailscale, or stop) |
+        # i (back to /integrations; through here, so that a slow action which
+        # is still followed does not write over that screen)
         self._taps += 1
         _, verb, arg = (data.split(":", 2) + ["", ""])[:3]
         answer = getattr(self.notifier, "answer_callback", None)
@@ -125,6 +144,10 @@ class AiControlPlugin(Plugin):
             if answer:
                 answer(callback_id, text)
 
+        hub = ui.plugin_named(self.ctx, "integrations")
+        if verb == "i" and hub is not None:
+            hub.on_callback("integrations:l", chat_id, message_id, callback_id)
+            return
         agent = self._agent()
         if agent is None:
             ack("Not set up")
@@ -396,11 +419,14 @@ class AiControlPlugin(Plugin):
     def _not_set_up(self) -> Screen:
         return (ui.title(ICON, TITLE, "not set up") + "\nNo PC is set up. AI Mission Control "
                 "is reached through the workstation plugin: give it host, user and ssh_key "
-                "(docs/WORKSTATION.md).", [ui.nav_row()])
+                "(docs/WORKSTATION.md).", [self._last_row()])
+
+    def _last_row(self) -> list:
+        return ui.integrations_row(self.ctx, self._cb("i"))
 
     def _back_rows(self, *extra: list) -> list:
         return ui.rows(*extra, [ui.refresh_button(self._cb("h")),
-                                ui.button("⬅ PC", "workstation:v")], ui.nav_row()) or []
+                                ui.button("⬅ PC", "workstation:v")], self._last_row()) or []
 
     def _problem(self, reply: AgentReply, failed: str = "") -> Screen:
         head = ui.title(ICON, TITLE)
@@ -430,7 +456,9 @@ class AiControlPlugin(Plugin):
         if game is None:                # an AI Mission Control older than 0.5.1
             models = self._read_models()
             game = models.game_auto_free if models is not None else None
-        text = summary_text(s, pages=True, game_mode=game)
+        text = "\n".join([summary_text(s, pages=True, game_mode=game), *ui.integration_note(
+            self.ctx, "NetSentry can only use the actions on these screens. It sees no chats "
+                      "or files.")])
         # LM Studio: start / stop. An agent: "open" = start it with its page and
         # share the page on Tailscale (the link works at once); "close" = the reverse.
         # No "start all": every agent at once would fill the GPU and RAM.

@@ -88,8 +88,8 @@ Off until the read service is installed ([CONNECTED_APPS.md](CONNECTED_APPS.md))
 - An app proves its machine, not itself: tick only the cards that every program
   of yours on that machine may see.
 - Allow a connection only when you started it and both numbers are the same.
-- Review `/apps` now and then, and always after restoring a whole disk image:
-  an app removed since would be back, and only a restore of NetSentry's own
+- Review the apps in `/integrations` now and then, and always after restoring a
+  whole disk image: an app removed since would be back, and only a restore of NetSentry's own
   backup is noticed.
 - Keep `/var/lib/netsentry-read` and its two folders as the installer made them;
   run it again if in doubt.

@@ -55,7 +55,7 @@ from typing import Any, Callable
 from ..core import hidway_ops as ops
 from ..core import notify, ui
 from ..core.jsonstore import read_json, write_json
-from ..core.plugin import HealthCheck, Plugin
+from ..core.plugin import HealthCheck, Integration, Plugin
 
 STATE_FILE = "state.json"
 SEEN_KEYS_MAX = 100
@@ -148,6 +148,25 @@ class HidwayOpsPlugin(Plugin):
                                                    f"If it is in the group already: "
                                                    f"{ops.READONLY_HINT}")
         return HealthCheck(CHECK_INBOX, True, "can send requests and answers")
+
+    def integrations(self) -> list[Integration]:
+        """From the watcher's last look at the files."""
+        _, status, dev = self._cache.get(self._devices_path, (None, "", None))
+        _, _, upd = self._cache.get(self._update_path, (None, "", None))
+        state, summary = "attention", "its files can't be read"
+        if not status:
+            state, summary = "unknown", "not checked yet"
+        elif status == ops.MISSING:
+            summary = "the relay is not running"
+        elif status == ops.DENIED:
+            summary = "NetSentry has no access to its files"
+        elif status == ops.OK and upd is not None and upd.request is not None \
+                and upd.request.answerable:
+            summary = "relay running, an update waits for your answer"
+        elif status == ops.OK and dev is not None:
+            online = sum(d.online for d in dev.devices)
+            state, summary = "ok", f"relay running, {online} of {ui.plural(len(dev.devices), 'PC')} online"
+        return [Integration("hidway", "HIDway", "🖱", state, summary, f"{self.ctx.name}:s")]
 
     # ─── reading the files ───────────────────────────────────────
 
@@ -273,7 +292,8 @@ class HidwayOpsPlugin(Plugin):
             if where is not None:
                 self._show(where[0], where[1], ui.lines(
                     ui.b(ui.header(ui.WORKING, "HIDway", "updating")),
-                    "The relay restarts for about 10 s. The result follows as a message."), [])
+                    "The relay restarts for about 10 s. The result follows as a message."),
+                    [self._last_row(home=False)])
 
     def _check_outcome(self, upd: ops.UpdateView) -> None:
         last = upd.last_request
@@ -300,7 +320,7 @@ class HidwayOpsPlugin(Plugin):
     def on_callback(self, data: str, chat_id: int, message_id: int,
                     callback_id: str) -> None:
         # hidway_ops:s (redraw) | :u (ask to confirm) | :ug (request) | :x (cancel)
-        # | :a:<8-hex id>:n|l (answer now / later)
+        # | :a:<8-hex id>:n|l (answer now / later) | :i (back to /integrations)
         parts = data.split(":")[1:] + ["", "", ""]
         verb = parts[0]
         answer = getattr(self.notifier, "answer_callback", None)
@@ -309,7 +329,14 @@ class HidwayOpsPlugin(Plugin):
             if answer:
                 answer(callback_id, text)
 
-        if verb == "a":
+        hub = ui.plugin_named(self.ctx, "integrations")
+        if verb != "a":                         # this message now shows something else:
+            with self._lock:                    # "updating" must not be written over it
+                self._prompts = {k: at for k, at in self._prompts.items()
+                                 if at != (chat_id, message_id)}
+        if verb == "i" and hub is not None:
+            hub.on_callback("integrations:l", chat_id, message_id, callback_id)
+        elif verb == "a":
             self._answer(parts[1], parts[2], chat_id, message_id, ack)
         elif verb == "u":
             ack()
@@ -334,9 +361,11 @@ class HidwayOpsPlugin(Plugin):
         elif upd is not None and upd.can_request:
             rows.append([ui.button(upd.button_label, f"{self.ctx.name}:u")])
         rows.append([ui.refresh_button(f"{self.ctx.name}:s")])
-        if ui.plugin_named(self.ctx, "menu") is not None:
-            rows.append(ui.nav_row())
-        self._show(chat_id, message_id, ops.screen(dev_status, dev, upd_status, upd, now), rows)
+        rows.append(self._last_row(home=ui.plugin_named(self.ctx, "menu") is not None))
+        self._show(chat_id, message_id, ui.lines(
+            ops.screen(dev_status, dev, upd_status, upd, now),
+            *ui.integration_note(self.ctx, "Here NetSentry only looks, and asks for or "
+                                           "answers updates. Pairing a PC is done in HIDway.")), rows)
 
     def _confirm_update(self, chat_id: int, message_id: int) -> None:
         with self._lock:
@@ -400,7 +429,7 @@ class HidwayOpsPlugin(Plugin):
         ack(f"Answer sent: {word}")
         self._show(chat_id, message_id, ui.lines(
             ui.b(ui.header(ui.WORKING, f"Answer sent: {word}", "waiting for HIDway…")),
-            "HIDway takes the first valid answer."), [])
+            "HIDway takes the first valid answer."), [self._last_row(home=False)])
 
     def _write(self, build: Callable[[str], str], chat_id: int, message_id: int,
                ack: Ack) -> bool:
@@ -435,6 +464,9 @@ class HidwayOpsPlugin(Plugin):
         name = self.ctx.name
         return [[ui.button("✅ Update now", f"{name}:a:{request_id}:n"),
                  ui.button("⏸ Later", f"{name}:a:{request_id}:l")]]
+
+    def _last_row(self, *, home: bool) -> list[dict[str, str]]:
+        return ui.integrations_row(self.ctx, f"{self.ctx.name}:i", home=home)
 
     def _screen_row(self) -> list[dict[str, str]]:
         return [ui.button("🖱 HIDway", f"{self.ctx.name}:s")]
