@@ -438,19 +438,23 @@ def test_the_client_sends_only_a_size_and_a_hash(tmp_path: Path) -> None:
     ran: list = []
 
     def runner(argv: list[str], **kw: Any) -> Any:
-        ran.append((argv[-1], kw["stdin"], kw["timeout"]))
-        return subprocess.CompletedProcess(argv, 64, "", "not on the list")
+        ran.append((argv[-1], None if isinstance(kw["stdin"], int) else kw["stdin"].read(), kw["timeout"]))
+        return subprocess.CompletedProcess(argv, *answer)
 
+    answer: list = [64, "", "netsentry-pc-agent: that action is not on the list"]
     agent = PcAgent("pc.example", "user", "/key", runner=runner)
-    source, sha = io.BytesIO(b"x"), "a" * 64
+    source, sha = io.BytesIO(b"\x00\xff\n"), "a" * 64
     assert agent.backup_put(source, 10, sha).refused
-    assert ran == [(f"backup put 10 {sha}", source, 128)]
+    assert ran == [(f"backup put 10 {sha}", b"AP8K\n", 128)]
     for size, text in ((0, sha), (-1, sha), (10, "A" * 64), (10, sha + " x"), (10, f"{sha}\n")):
         assert agent.backup_put(source, size, text).outcome == FAULT
     assert agent.run(f"backup put 10 {sha}").outcome == FAULT       # only with its file
     assert agent.run("backup get").outcome == FAULT and len(ran) == 1
-    reply, found = agent.backups()
-    assert reply.refused and found is None
+    for answer[0] in (64, 1):                           # 1: PowerShell is the PC's shell for SSH
+        reply, found = agent.backups()
+        assert reply.refused and found is None
+    answer[2] = "something else"
+    assert not agent.backups()[0].refused
 
 
 def test_an_odd_list_is_not_believed() -> None:

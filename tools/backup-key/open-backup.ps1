@@ -2,7 +2,10 @@
 #
 # Right-click it and choose "Run with PowerShell". It decrypts the file in memory, reads it
 # to the end and says what is in it. That leaves nothing behind. If you want, it then
-# unpacks it into a new folder that only your account can open. Keep this file ASCII-only.
+# unpacks it into a new folder that only your account can open. Started with the path of a
+# file, that one is already chosen. Keep this file ASCII-only.
+
+param([string]$Path)
 
 $ErrorActionPreference = 'Stop'
 
@@ -378,6 +381,7 @@ $age = Find-KyProgram 'age.exe'
 if (-not $age) { Show-WnMessage $ObTitle 'Warn' 'The age program is missing' $KyGet; return }
 Add-Type -AssemblyName System.Windows.Forms
 $Ui = New-ObWindow
+if ($Path -and [IO.File]::Exists($Path)) { $Ui.File.Text = $Path; [void]$Ui.Key.Focus() }
 $Ui.Choose.Add_Click({
     $pick = New-Object Microsoft.Win32.OpenFileDialog
     $pick.Title = 'Choose the encrypted backup'; $pick.Filter = 'Encrypted backups (*.age)|*.age|All files|*.*'

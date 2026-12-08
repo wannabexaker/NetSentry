@@ -22,13 +22,16 @@ A dropped connection right after one of those is the expected success.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import math
 import re
 import subprocess  # nosec B404 - fixed argv (no shell), see _argv
+import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 
 log = logging.getLogger(__name__)
@@ -59,6 +62,8 @@ _TIMEOUTS = {"status": 30, "summary": 20, "share": 45, "free-vram": 60, "sleep":
              "shutdown": 30, "restart": 30, "cancel": 30, "start": 150, "stop": 60,
              "mc": 210, "mc models": 20, "anydesk": 45, "backup": 60}
 _PUT_MAX_S = 1800                               # the agent's own limit for one copy
+_PUT_LINE = 24 * 1024                           # bytes in a line of Base64; a multiple of 3
+_NOT_ON_LIST = "netsentry-pc-agent: that action is not on the list"
 _MAY_STILL_WORK = ("mc", "start", "anydesk")    # go on on the PC when nobody waits any more
 _ONLY_READS = (MC_MODELS, ANYDESK_STATUS)
 
@@ -786,8 +791,19 @@ class PcAgent:
         action = f"backup put {size} {sha256}"
         if not _BACKUP_PUT_RE.fullmatch(action):
             return AgentReply(FAULT, detail="that is not a size and a hash")
-        # At least 256 KB/s, or it is tried again later.
-        return self._send(action, min(_PUT_MAX_S, 120 + size // (256 * 1024)), source)
+        # Text, because Windows PowerShell reads its standard input as text. Written next to
+        # the source: /tmp may be in memory.
+        name = getattr(source, "name", None)
+        try:
+            with tempfile.TemporaryFile(dir=Path(name).parent if isinstance(name, str) else None) as lines:
+                while block := source.read(_PUT_LINE):
+                    lines.write(base64.b64encode(block) + b"\n")
+                lines.seek(0)
+                # At least 256 KB/s, or it is tried again later.
+                return self._send(action, min(_PUT_MAX_S, 120 + size // (256 * 1024)), lines)
+        except OSError as e:
+            log.error("PC agent: the copy could not be prepared: %s", e)
+            return AgentReply(FAULT, detail="the copy could not be prepared on this machine")
 
     def start(self, service_id: str) -> AgentReply:
         return self.run(f"start {service_id}")
@@ -847,7 +863,8 @@ class PcAgent:
                                   "went to sleep", dropped=True)
             log.info("PC agent: no answer (%s)", _first_line(err) or "ssh exit 255")
             return AgentReply(OFF, detail="the PC did not answer")
-        if rc == 64:
+        # 64 becomes 1 when PowerShell is the PC's shell for SSH.
+        if rc == 64 or (rc == 1 and _NOT_ON_LIST in err):
             # An older agent is no error of ours, and self_backup tells the owner itself.
             log.log(logging.WARNING if verb == "backup" else logging.ERROR,
                     "PC agent refused %r: %s", verb, _first_line(err))

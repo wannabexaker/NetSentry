@@ -212,7 +212,7 @@ function Find-McModel([string]$key) {
 # ================================ backup copies ===============================
 #
 #   backup put <bytes> <sha256>   takes one encrypted copy of NetSentry's backup from
-#                                 standard input and keeps it
+#                                 standard input (lines of Base64) and keeps it
 #   backup list                   how many there are; time, size and hash of the newest
 #
 # This PC only keeps the copies: they are encrypted for a key that is not here. No word
@@ -294,30 +294,49 @@ function Get-BkRefusal([DateTime]$now) {
     return 'clock'                                           # the newest one is from the future
 }
 
-# Reads exactly $size bytes. '' or why not. $from is the raw stream: PowerShell's own
-# pipeline would change the bytes.
-function Read-BkBytes([IO.Stream]$from, [IO.Stream]$to, [long]$size, [string]$sha256) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+# Ends this script when nothing arrives any more. Waiting for a line cannot be interrupted
+# from here, so a second thread watches. Windows then deletes the temporary file.
+function Start-BkWatch($pulse) {
+    $watch = [PowerShell]::Create()
+    [void]$watch.AddScript({
+        param($pulse, $idle, $total, $log)
+        $begun = [DateTime]::UtcNow
+        while (-not $pulse.Done) {
+            Start-Sleep -Milliseconds 250
+            $now = [DateTime]::UtcNow
+            if (-not $pulse.Done -and (($now - $pulse.At).TotalSeconds -gt $idle -or ($now - $begun).TotalSeconds -gt $total)) {
+                try { [IO.File]::AppendAllText($log, ('{0:yyyy-MM-dd HH:mm:ss}  backup put -> refused: too_slow' -f (Get-Date)) + "`r`n") } catch { }
+                [Console]::Out.WriteLine('{"ok":false,"reason":"too_slow"}')
+                [Console]::Out.Flush()
+                [Environment]::Exit(0)
+            }
+        }
+    }).AddArgument($pulse).AddArgument($BkIdleSeconds).AddArgument($BkTotalSeconds).AddArgument($Log)
+    [void]$watch.BeginInvoke()
+}
+
+# Reads exactly $size bytes. '' or why not. They come as lines of Base64 through PowerShell's
+# own input: powershell.exe reads standard input itself, also with -File, so a script that
+# reads the raw stream beside it loses what has not arrived yet.
+function Read-BkBytes($lines, [IO.Stream]$to, [long]$size, [string]$sha256) {
+    $pulse = [hashtable]::Synchronized(@{ At = [DateTime]::UtcNow; Done = $false })
+    Start-BkWatch $pulse
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $buffer = New-Object byte[] 1MB
         $left = $size
         while ($left -gt 0) {
-            $wait = [Math]::Min($BkIdleSeconds * 1000, $BkTotalSeconds * 1000 - $watch.ElapsedMilliseconds)
-            if ($wait -le 0) { return 'too_slow' }
-            try {
-                $reading = $from.ReadAsync($buffer, 0, [int][Math]::Min($buffer.Length, $left))
-                if (-not $reading.Wait([int]$wait)) { return 'too_slow' }
-                $got = $reading.Result
-            } catch { return 'cut_off' }
-            if ($got -le 0) { return 'cut_off' }
-            $to.Write($buffer, 0, $got)
-            [void]$sha.TransformBlock($buffer, 0, $got, $null, 0)
-            $left -= $got
+            if (-not $lines.MoveNext()) { return 'cut_off' }
+            $pulse.At = [DateTime]::UtcNow
+            $bytes = $null
+            try { $bytes = [Convert]::FromBase64String([string]$lines.Current) } catch { }
+            if ($null -eq $bytes -or $bytes.Length -eq 0 -or $bytes.Length -gt $left) { return 'hash' }
+            $to.Write($bytes, 0, $bytes.Length)
+            [void]$sha.TransformBlock($bytes, 0, $bytes.Length, $null, 0)
+            $left -= $bytes.Length
         }
-        [void]$sha.TransformFinalBlock($buffer, 0, 0)
+        [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
         if (([BitConverter]::ToString($sha.Hash) -replace '-', '').ToLowerInvariant() -cne $sha256) { return 'hash' }
-    } finally { $sha.Dispose() }
+    } finally { $pulse.Done = $true; $sha.Dispose() }
     $head = New-Object byte[] $BkHead.Length
     $to.Position = 0
     $n = $to.Read($head, 0, $head.Length)
@@ -329,7 +348,7 @@ function Read-BkBytes([IO.Stream]$from, [IO.Stream]$to, [long]$size, [string]$sh
 # '' when it is kept, else why not. The temporary file is deleted by Windows itself when
 # this process ends, however it ends. A whole and checked one gets its real name as a
 # second name (a hard link) first, which is what stays.
-function Receive-BkCopy([long]$size, [string]$sha256, [IO.Stream]$from) {
+function Receive-BkCopy([long]$size, [string]$sha256, $lines) {
     if ($size -gt [long]$BackupMaxMB * 1MB) { return 'too_large' }
     if (-not (Initialize-BkFolder)) { return 'folder' }
     $why = Get-BkRefusal (Get-BkNow)
@@ -342,7 +361,7 @@ function Receive-BkCopy([long]$size, [string]$sha256, [IO.Stream]$from) {
         return 'not_written'
     }
     try {
-        $why = Read-BkBytes $from $file $size $sha256
+        $why = Read-BkBytes $lines $file $size $sha256
         if ($why) { return $why }
         $now = Get-BkNow
         $why = Get-BkRefusal $now                            # again: now nobody else can be first
@@ -374,12 +393,12 @@ function Get-BkList {
     return [ordered]@{ ok = $true; count = $copies.Count; newest = $newest }
 }
 
-function Invoke-Backup([string]$word) {
+function Invoke-Backup([string]$word, $lines) {
     if ($word -ceq 'backup list') { return (Get-BkList) }
     $m = $BkPutRe.Match($word)
     if (-not $m.Success) { throw 'not a backup action' }
     $size = [long]$m.Groups[1].Value; $sha256 = $m.Groups[2].Value
-    $why = Receive-BkCopy $size $sha256 ([Console]::OpenStandardInput())
+    $why = Receive-BkCopy $size $sha256 $lines
     Write-Log "backup put, $size bytes -> $(if ($why) { "refused: $why" } else { 'kept' })"
     if ($why) { return [ordered]@{ ok = $false; reason = $why } }
     return [ordered]@{ ok = $true; reason = $null; size = $size; sha256 = $sha256 }
@@ -970,6 +989,7 @@ function Invoke-AnyDesk([string]$word) {
 # A caller cannot set a PowerShell variable: only SSH_ORIGINAL_COMMAND reaches this script.
 if ((Get-Variable -Name NetSentryLoadOnly -ValueOnly -ErrorAction SilentlyContinue) -eq $true) { return }
 $action = ("$env:SSH_ORIGINAL_COMMAND").Trim()
+$StdIn = $input                          # only "backup put" reads it
 $SharePage = $null
 $Mc = $null
 if ($action -cmatch '^share ([a-z0-9-]{1,40}) (on|off)$') {
@@ -1015,7 +1035,7 @@ try {
     switch -Regex ($action) {
         '^status$'    { Out-Json (Get-Status) }
         '^anydesk '   { Out-Json (Invoke-AnyDesk $action) }
-        '^backup '    { Out-Json (Invoke-Backup $action) }
+        '^backup '    { Out-Json (Invoke-Backup $action $StdIn) }
         '^share [a-z0-9-]+ (on|off)$' {
             $on = ($Matches[1] -eq 'on')
             Invoke-TrackedAction -Kind PageShare -Target $SharePage -Value $(if ($on) { 'true' } else { 'false' }) -Source 'netsentry' | Out-Null

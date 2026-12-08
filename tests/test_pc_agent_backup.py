@@ -1,11 +1,12 @@
 """The ``backup …`` words of tools/pc-agent/pc-agent.ps1, run the way OpenSSH runs the
 script: by the real Windows PowerShell with ``-File``, the request in an environment
-variable and the copy as raw bytes on standard input. Only its folder, its clock and the
+variable and the copy as lines of Base64 on standard input. Only its folder, its clock and the
 account that may open the folder are the test's.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -35,6 +36,10 @@ def _me() -> str:
 def copy_of(n: int = 5000) -> bytes:
     """Looks like an age file. Bytes that a text stream would change are in it."""
     return HEAD + b"\r\n\x1a\x00\xff\xfe\xef\xbb\xbf" + os.urandom(n)
+
+
+def lines_of(data: bytes) -> bytes:
+    return b"".join(base64.b64encode(data[i:i + 24576]) + b"\n" for i in range(0, len(data), 24576))
 
 
 class BackupPc:
@@ -87,7 +92,7 @@ class BackupPc:
         """Empty when it was kept, else the agent's reason."""
         size = len(data) if size is None else size
         sha = sha or hashlib.sha256(data).hexdigest()
-        code, answer = self.ask(f"backup put {size} {sha}", data)
+        code, answer = self.ask(f"backup put {size} {sha}", lines_of(data))
         assert code == 0
         if answer["ok"]:
             assert answer == {"ok": True, "reason": None, "size": size, "sha256": sha}
@@ -132,8 +137,27 @@ def test_a_copy_arrives_byte_for_byte_and_is_listed(pc: BackupPc) -> None:
 def test_more_bytes_than_said_are_not_read(pc: BackupPc) -> None:
     data = copy_of()
     code, answer = pc.ask(f"backup put {len(data)} {hashlib.sha256(data).hexdigest()}",
-                          data + b"more")
+                          lines_of(data) + lines_of(b"more"))
     assert code == 0 and answer["ok"] and (pc.folder / pc.files()[0]).read_bytes() == data
+
+
+@windows
+def test_a_copy_that_arrives_slowly_is_whole(pc: BackupPc) -> None:
+    """As over a network: the agent waits for bytes that are not there yet."""
+    data = copy_of(400_000)
+    p = subprocess.Popen(pc.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         env=pc.env(f"backup put {len(data)} {hashlib.sha256(data).hexdigest()}"))
+    assert p.stdin is not None and p.stdout is not None
+    text = lines_of(data)
+    for i in range(0, len(text), 50_000):               # not at the end of a line
+        time.sleep(0.4)
+        p.stdin.write(text[i:i + 50_000])
+        p.stdin.flush()
+    p.stdin.close()
+    assert json.loads(p.stdout.read())["ok"] is True
+    p.wait(30)
+    p.stdout.close()
+    assert (pc.folder / pc.files()[0]).read_bytes() == data
 
 
 @windows
@@ -141,6 +165,8 @@ def test_what_is_refused_leaves_nothing_behind(pc: BackupPc) -> None:
     data = copy_of()
     assert pc.put(data, size=len(data) + 1) == "cut_off"
     assert pc.put(data, sha="0" * 64) == "hash"
+    code, answer = pc.ask(f"backup put {len(data)} {hashlib.sha256(data).hexdigest()}", data)
+    assert (code, answer) == (0, {"ok": False, "reason": "hash"})           # raw bytes
     assert pc.put(b"x" + data) == "not_age"
     assert pc.put(b"age") == "not_age"
     assert pc.put(data, size=40 * 1024 * 1024 + 1) == "too_large"
@@ -185,7 +211,7 @@ def test_a_connection_that_breaks_or_hangs(pc: BackupPc) -> None:
         p = subprocess.Popen(pc.argv().removeprefix("cmd.exe /c "), stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, env=pc.env(action))
         assert p.stdin is not None
-        p.stdin.write(data[:2_000_000])
+        p.stdin.write(lines_of(data)[:2_000_000])
         p.stdin.flush()
         wait_for(["incoming.tmp"])
         return p

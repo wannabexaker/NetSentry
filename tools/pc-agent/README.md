@@ -84,7 +84,8 @@ own account and without administrator rights.
 The PC keeps the copies and cannot open them: they are encrypted for a key that is not here.
 **No action reads, renames or deletes one.**
 
-`backup put` reads exactly that many bytes into a temporary file, checks the hash and that it
+`backup put` reads lines of Base64 from standard input until it has exactly that many bytes
+(`powershell.exe` cannot hand a script raw bytes), writes them into a temporary file, checks the hash and that it
 begins like an `age` file, and only then gives it its name, `netsentry-<UTC time>.age`, from
 the PC's own clock. Windows itself deletes the temporary file when the script ends in any
 other way. The answer is `{"ok":true,"reason":null,"size","sha256"}` or

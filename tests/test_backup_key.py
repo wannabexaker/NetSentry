@@ -77,6 +77,7 @@ Add-Type -Namespace T -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterClipboardFormat(string n);
 [DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr h);
 [DllImport("user32.dll")] public static extern bool CloseClipboard();
+[DllImport("user32.dll")] public static extern bool EmptyClipboard();
 [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint f);
 [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr h);
 [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
@@ -84,6 +85,8 @@ Add-Type -Namespace T -Name U -MemberDefinition @'
 $name = New-Object Text.StringBuilder 200; $need = 0
 [void][T.U]::GetUserObjectInformation([T.U]::GetProcessWindowStation(), 2, $name, 400, [ref]$need)
 if (-not "$name" -or "$name" -eq 'WinSta0') { throw "this is the real clipboard: '$name'" }
+# Windows may hand out the station of an earlier run again, with what was left in it.
+if ([T.U]::OpenClipboard([IntPtr]::Zero)) { [void][T.U]::EmptyClipboard(); [void][T.U]::CloseClipboard() }
 function Out-Json($value) { $value | ConvertTo-Json -Depth 6 -Compress }
 """
 NEW_KEY = HEAD + "$NewKeyLoadOnly = $true\n. '@TOOL@\\new-key.ps1'\n"
@@ -457,9 +460,9 @@ def test_open_backup_from_start_to_end(bench: Bench) -> None:
     got = bench.run(CLICKED + rf"""
 $key = [Console]::In.ReadLine()
 $Steps = @(
-    {{ $w.File.Text = '{path}'; $w.Key.Password = $key; Click $w.Check }},
+    {{ $w.Key.Password = $key; Click $w.Check }},
     {{ $Seen.Verdict = $w.Verdict.Text; $Seen.Page = "$($w.PageResult.Visibility)"; Click $w.Finish }})
-$said = (& '@TOOL@\open-backup.ps1' 6>&1 | Out-String)
+$said = (& '@TOOL@\open-backup.ps1' '{path}' 6>&1 | Out-String)
 Out-Json @($Seen.Notes.Count, $Seen.Verdict, $Seen.Page, $said.Trim())""")
     assert got == [0, "This backup is good", "Visible", ""]
     bench.no_key_on_disk()
