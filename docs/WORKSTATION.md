@@ -333,6 +333,14 @@ its PC. Your named devices, and the switch for messages about them, count for al
 Whoever controls that Windows account can stop the reporter or make it lie. The
 allow-list in AnyDesk protects there too.
 
+## NetSentry's backup on this PC
+
+With `away` set in [`self_backup`](PLUGINS.md#the-encrypted-copy-on-the-pc), the PC keeps
+encrypted copies of NetSentry's backup in `C:\ProgramData\NetSentry\backups`. It cannot open
+them, and NetSentry can only add one a day, not read or delete any. NetSentry sends a copy
+when this plugin sees the PC on; it does not wake it. `/snapshot` shows the newest one.
+Opening one: [tools/backup-key](../tools/backup-key/README.md).
+
 ## What it tells you by itself
 
 Every `poll_minutes` (default 5) it looks at the PC — one short ssh call,
@@ -358,9 +366,10 @@ once (and again when it recovers).
   for, the PC runs that script, which compares the request against its list —
   `status`, `summary` (read-only), start/stop of the named services, free VRAM,
   sharing a page, AI Mission Control's `mc …` controls (only for names on AI
-  Mission Control's own lists), the four `anydesk …` words, sleep, hibernate, shut down, restart, cancel —
-  and refuses anything else. No shell, no file
-  copy, and only one port forward (to LM Studio on the PC's own loopback). The
+  Mission Control's own lists), the four `anydesk …` words, `backup put` and `backup list`, sleep, hibernate, shut down,
+  restart, cancel — and refuses anything else. No shell, no file
+  copy except the encrypted backup (one a day, into one folder, under a name the PC
+  chooses), and only one port forward (to LM Studio on the PC's own loopback). The
   key only works from NetSentry's address (`from=`).
 - **The same list on this side.** NetSentry refuses any action not on its own
   list before ssh even starts, and never builds a command from text you typed:

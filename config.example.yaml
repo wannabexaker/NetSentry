@@ -267,6 +267,9 @@ plugins:
       # also:                         # carry another app's backup along; see
       #   - name: Home Assistant      # tools/app-backup/README.md
       #     file: /var/backups/homeassistant/homeassistant.tar.gz
+      # away:                         # an encrypted copy on the workstation plugin's PC;
+      #   recipient: age1...          # the PUBLIC key from tools/backup-key/new-key.ps1
+      #   every_days: 7               # needs `sudo apt install age`; docs/RESTORE.md
 
   - name: locator                     # /where: rough position of every WiFi device
     enabled: true

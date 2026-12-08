@@ -9,6 +9,8 @@ new host and Operations for an existing deployment.
 - [Installation](INSTALL.md) — host, vault, config, systemd, upgrade, and running as a dedicated user.
 - [Operations](OPERATIONS.md) — service control, logs, secrets, plugin toggles,
   and backups.
+- [Restore](RESTORE.md) — the machine is gone: from the encrypted copy to a running
+  NetSentry.
 - [Guest WiFi rotation](GUEST_WIFI.md) — RouterOS profile/inline behavior,
   exact commands, verification, and recovery.
 - [Troubleshooting](TROUBLESHOOTING.md) — bot, DNS, router, dashboard, health,

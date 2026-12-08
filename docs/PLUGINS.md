@@ -590,6 +590,8 @@ owner as a Telegram document. The encrypted vault is in it but cannot be read
 without the key. Keep the key itself somewhere else (a password manager) if you
 want the secrets back too; otherwise re-enter them after a restore.
 
+The copy that brings **everything** back is the [encrypted one on the PC](#the-encrypted-copy-on-the-pc).
+
 | Key | Type | Default | Notes |
 |---|---:|---|---|
 | `backup_dir` | string | `~/backups/netsentry` | Must be writable under the unit's `ReadWritePaths` |
@@ -598,14 +600,52 @@ want the secrets back too; otherwise re-enter them after a restore.
 | `keep` | int | `8` | Archives retained |
 | `offsite_weekly` | bool | `false` | Send the keyless copy after each scheduled backup (the button overrides it) |
 | `also` | list | `[]` | `{name, file[, max_age_days]}`: finished backups of other apps to carry along; `/health` warns when one is missing or older than `max_age_days` (default 3) |
+| `away` | map | — | `{recipient, every_days}`: the encrypted copy on the PC. Absent = off |
+| `away.recipient` | string | — | The public key, `age1` and 58 more characters. Not a secret |
+| `away.every_days` | number | `7` | 1 to 90 |
 
-`also` files go under `also/` in the archive on this machine and never into the
-Telegram copy. [tools/app-backup](../tools/app-backup/README.md) makes such a
+`also` files go under `also/` in the archive on this machine and in the encrypted copy,
+never into the Telegram copy. [tools/app-backup](../tools/app-backup/README.md) makes such a
 file for an app like Home Assistant.
 
 Restore: stop the service, extract the archive, copy `config/` over
 `~/.config/netsentry` and `state/` over `~/.local/share/netsentry`, start the
-service.
+service. On a new machine: [RESTORE.md](RESTORE.md).
+
+### The encrypted copy on the PC
+
+The whole archive, vault key and `also` files included, encrypted with
+[age](https://github.com/FiloSottile/age) and kept by the [`workstation`](#workstation)
+plugin's PC. The private key is in your password manager, not here and not on the PC.
+
+Set-up:
+
+1. On NetSentry's host: `sudo apt install age`.
+2. On the PC: the `pc-agent.ps1` of NetSentry 0.50.0 or newer
+   ([README](../tools/pc-agent/README.md#backup-copies)).
+3. On a Windows PC: `tools/backup-key/new-key.ps1` makes the key
+   ([README](../tools/backup-key/README.md)). The public key goes into `away.recipient`.
+4. Restart NetSentry. `/snapshot` → **🔐 Send a copy now**, then check that copy once with
+   `tools/backup-key/open-backup.ps1`.
+
+How it works (`core/away_copy.py`, job `away`, every 5 minutes):
+
+- A copy is due when the newest one on the PC is `every_days` old (half a day less, so that
+  a weekly backup is in time) and there is a newer backup here. It goes when the workstation
+  plugin last saw the PC on, so that plugin needs its `poll_minutes`. It never wakes the PC.
+- The archive is read to its end, then streamed into `age`. Only the encrypted file is
+  written here, next to the backups, and it is deleted after the try.
+- The copy counts as stored when the PC's answer has the same size and hash, and a second
+  question (`backup list`) finds them on the PC's disk. If the PC goes to sleep in between,
+  the next try notices that the copy had arrived.
+- A try that fails is made again after 10 minutes, then after twice as long each time, at
+  most 6 hours. One copy at a time.
+- `attention` once, when the newest copy is older than 14 days (or twice `every_days`), or
+  when two tries failed for a reason that stays: no `age`, a wrong `recipient`, an older agent
+  on the PC, a full disk there. `/health` has it as "Encrypted backup copy".
+
+State: `self_backup/away.json` (times, sizes and hashes of copies, the last problem).
+Callback data: `self_backup:away`.
 
 ## `who_asked`
 

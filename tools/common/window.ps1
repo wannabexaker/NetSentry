@@ -1,6 +1,6 @@
 # The look of NetSentry's windows on a PC: the dashboard's colours and shield, dark, sharp
-# on every screen scale. install.ps1 and uninstall.ps1 fill it with pages, of which one is
-# shown at a time. WPF is part of Windows: nothing is loaded from anywhere.
+# on every screen scale. tools/anydesk-reporter and tools/backup-key fill it with pages, of
+# which one is shown at a time. WPF is part of Windows: nothing is loaded from anywhere.
 # Keep this file ASCII-only.
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -54,6 +54,22 @@ $WnLook = @'
           <Trigger Property="Text" Value=""><Setter TargetName="hint" Property="Visibility" Value="Visible"/></Trigger>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Green}"/></Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.55"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style TargetType="PasswordBox">
+      <Setter Property="Background" Value="{StaticResource Field}"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="CaretBrush" Value="{StaticResource Green}"/><Setter Property="SelectionBrush" Value="{StaticResource Green}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="FontSize" Value="15"/>
+      <Setter Property="Height" Value="42"/><Setter Property="Padding" Value="11,0"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox">
+        <Border x:Name="b" CornerRadius="8" BorderThickness="1.5" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+          <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Green}"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>

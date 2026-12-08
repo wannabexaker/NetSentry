@@ -21,7 +21,9 @@ function Invoke-Uninstall {
 
 if ($UnLoad -eq $true) { return }                            # the tests
 
-. (Join-Path $PSScriptRoot 'window.ps1')
+$window = Join-Path $PSScriptRoot 'window.ps1'               # installed; else from the repository
+if (-not (Test-Path -LiteralPath $window -PathType Leaf)) { $window = Join-Path $PSScriptRoot '..\common\window.ps1' }
+. $window
 $title = 'NetSentry - AnyDesk reporter'
 $Ui = New-WnWindow $title @"
 <StackPanel x:Name="PageAsk">

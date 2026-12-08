@@ -144,5 +144,9 @@ privacy map. The id of a device that connects can belong to someone else, so:
 - Network addresses of visitors are not collected.
 - NetSentry's own backup (`/snapshot`) contains its state files, this one too. A
   backup can therefore hold ids for longer than 90 days.
+- The [encrypted copy](PLUGINS.md#the-encrypted-copy-on-the-pc) on the PC contains them as
+  well, and the other programs' backups (Home Assistant). The PC keeps copies for up to
+  about a year. Only your private key opens them, and they go over your own network, not
+  through Telegram or a cloud.
 - AnyDesk's password hashes, keys and login tokens never leave the PC. The PC
   sends one fingerprint, made with a key that stays there, to notice a change.

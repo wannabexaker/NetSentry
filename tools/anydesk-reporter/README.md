@@ -13,8 +13,8 @@ NetSentry.
 - NetSentry 0.49.0 or newer with the plugins `anydesk` and `connected_apps`, and its
   read service of the same version ([set-up](../../docs/CONNECTED_APPS.md#set-up-once)).
 - Tailscale on this PC, signed in as the same user as NetSentry's host.
-- The folders `tools/anydesk-reporter` and `tools/pc-agent` of this repository, next to
-  each other.
+- The folders `tools/anydesk-reporter`, `tools/pc-agent` and `tools/common` of this
+  repository, next to each other.
 
 ## Install
 

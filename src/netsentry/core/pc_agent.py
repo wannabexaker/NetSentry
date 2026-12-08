@@ -29,7 +29,7 @@ import re
 import subprocess  # nosec B404 - fixed argv (no shell), see _argv
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable
+from typing import IO, Any, Callable, Iterable
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,10 @@ _DROPS_CONNECTION = ("sleep", "hibernate")
 # AnyDesk on the PC (the anydesk plugin): look, off for a fixed time, on.
 ANYDESK_STATUS, ANYDESK_ON = "anydesk status", "anydesk on"
 ANYDESK_OFF = {30: "anydesk off 30", 120: "anydesk off 120"}
-_FIXED_ACTIONS = ("status", "summary", "free-vram", ANYDESK_STATUS, ANYDESK_ON,
+# The encrypted backup copy (self_backup): what is there. ``backup put`` has numbers in it.
+BACKUP_LIST = "backup list"
+_BACKUP_PUT_RE = re.compile(r"backup put [1-9][0-9]{0,11} [0-9a-f]{64}")
+_FIXED_ACTIONS = ("status", "summary", "free-vram", BACKUP_LIST, ANYDESK_STATUS, ANYDESK_ON,
                   *ANYDESK_OFF.values()) + POWER_ACTIONS
 
 MC_MODELS = "mc models"
@@ -54,7 +57,8 @@ DEFAULT_SERVICES = ("lmstudio", "hermes", "openclaw")
 # ``mc models`` only reads.
 _TIMEOUTS = {"status": 30, "summary": 20, "share": 45, "free-vram": 60, "sleep": 20, "hibernate": 20,
              "shutdown": 30, "restart": 30, "cancel": 30, "start": 150, "stop": 60,
-             "mc": 210, "mc models": 20, "anydesk": 45}
+             "mc": 210, "mc models": 20, "anydesk": 45, "backup": 60}
+_PUT_MAX_S = 1800                               # the agent's own limit for one copy
 _MAY_STILL_WORK = ("mc", "start", "anydesk")    # go on on the PC when nobody waits any more
 _ONLY_READS = (MC_MODELS, ANYDESK_STATUS)
 
@@ -573,6 +577,34 @@ def parse_anydesk(data: Any) -> AnyDeskStatus:
         settings=_ad_settings(data.get("settings")), unexplained=unexplained)
 
 
+# ─── the encrypted backup copies ────────────────────────────────
+
+@dataclass(frozen=True)
+class BackupCopies:
+    """``backup list``: how many, and the newest one (hash read from the PC's disk)."""
+    count: int
+    time: float | None               # by the PC's clock
+    size: int
+    sha256: str                      # "" = there is none
+
+
+def parse_backups(data: Any) -> BackupCopies | None:
+    """None when the answer is not exactly what the agent gives."""
+    data = data if isinstance(data, dict) else {}
+    count, newest = data.get("count"), data.get("newest")
+    if data.get("ok") is not True or type(count) is not int or count < 0:
+        return None
+    if count == 0 and newest is None:
+        return BackupCopies(0, None, 0, "")
+    if count == 0 or not isinstance(newest, dict):
+        return None
+    when, size, sha256 = parse_utc(newest.get("time")), newest.get("size"), newest.get("sha256")
+    if when is None or type(size) is not int or size < 0 \
+            or not isinstance(sha256, str) or not _FINGERPRINT_RE.fullmatch(sha256):
+        return None
+    return BackupCopies(count, when, size, sha256)
+
+
 # ─── the client ─────────────────────────────────────────────────
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -736,6 +768,27 @@ class PcAgent:
     def anydesk_on(self) -> AgentReply:
         return self.run(ANYDESK_ON)
 
+    # The encrypted backup copies. The PC keeps them; nothing here can read, name
+    # or delete one.
+
+    def backups(self) -> tuple[AgentReply, BackupCopies | None]:
+        reply = self.run(BACKUP_LIST)
+        if not reply.ok:
+            return reply, None
+        copies = parse_backups(reply.data)
+        if copies is None:
+            return AgentReply(FAULT, detail="the PC's list of copies could not be read"), None
+        return reply, copies
+
+    def backup_put(self, source: IO[bytes], size: int, sha256: str) -> AgentReply:
+        """Send ``size`` bytes of an open file. ``ok`` only says that the agent
+        answered: its ``data`` says if it kept the copy, and if not, why."""
+        action = f"backup put {size} {sha256}"
+        if not _BACKUP_PUT_RE.fullmatch(action):
+            return AgentReply(FAULT, detail="that is not a size and a hash")
+        # At least 256 KB/s, or it is tried again later.
+        return self._send(action, min(_PUT_MAX_S, 120 + size // (256 * 1024)), source)
+
     def start(self, service_id: str) -> AgentReply:
         return self.run(f"start {service_id}")
 
@@ -749,10 +802,15 @@ class PcAgent:
             log.error("PC agent: refused to send %r, it is not on the list", action[:40])
             return AgentReply(FAULT, detail="that action is not on NetSentry's list")
         verb = action.split(" ", 1)[0]
-        timeout = self._connect_timeout + _TIMEOUTS.get(action if action == MC_MODELS else verb, 30)
+        return self._send(action, _TIMEOUTS.get(action if action == MC_MODELS else verb, 30))
+
+    def _send(self, action: str, seconds: int, source: IO[bytes] | None = None) -> AgentReply:
+        """``action`` was checked by the caller. ``source``: what goes to its standard input."""
+        verb = action.split(" ", 1)[0]
+        timeout = self._connect_timeout + seconds
         try:
             proc = self._run(self._argv(action), capture_output=True, text=True,  # nosec B603 - fixed argv, action is on self.allowed or fully matches a pattern
-                             timeout=timeout, stdin=subprocess.DEVNULL)
+                             timeout=timeout, stdin=subprocess.DEVNULL if source is None else source)
         except subprocess.TimeoutExpired:
             if verb in _DROPS_CONNECTION:
                 return AgentReply(OK, {"ok": True}, "the PC went to sleep under the connection",
@@ -790,7 +848,9 @@ class PcAgent:
             log.info("PC agent: no answer (%s)", _first_line(err) or "ssh exit 255")
             return AgentReply(OFF, detail="the PC did not answer")
         if rc == 64:
-            log.error("PC agent refused %r: %s", verb, _first_line(err))
+            # An older agent is no error of ours, and self_backup tells the owner itself.
+            log.log(logging.WARNING if verb == "backup" else logging.ERROR,
+                    "PC agent refused %r: %s", verb, _first_line(err))
             return AgentReply(FAULT, detail="the agent on the PC refused the action — "
                                             "its list differs from NetSentry's", refused=True)
         # What the agent says about AnyDesk can hold peer ids: never in the log.

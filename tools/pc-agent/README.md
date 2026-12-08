@@ -3,7 +3,7 @@
 `pc-agent.ps1` is the only program NetSentry's key can run on the PC. NetSentry
 connects with ssh and asks for one action by name; the script compares the
 request, whole, against a fixed list and refuses anything else (exit code 64).
-No shell, no file copy, no other port forward.
+No shell, no other port forward, and no file copy except `backup put`.
 
 | Action | What it does | Answer |
 |---|---|---|
@@ -23,6 +23,8 @@ No shell, no file copy, no other port forward.
 | `anydesk status` | Read-only: AnyDesk on or off, who is connected, the last 20 sessions, protection settings | see [AnyDesk](#anydesk) |
 | `anydesk off 30` / `anydesk off 120` | Sets up a one-time task that starts AnyDesk again after 30 / 120 minutes, checks it, then stops the service | `{"ok","reason","running","off_until","left","session_left"}` |
 | `anydesk on` | Starts the service, checks it, then removes the task | the same |
+| `backup put <bytes> <sha256>` | Takes one encrypted copy of NetSentry's backup from standard input and keeps it | see [Backup copies](#backup-copies) |
+| `backup list` | Read-only: how many copies there are; time, size and hash of the newest | `{"ok","count","newest":{"time","size","sha256"}}` |
 | `sleep` / `hibernate` | Answers `{"ok":true}`, then the PC sleeps (the connection drops) | |
 | `shutdown` / `restart` | Happens in 15 s | `{"ok":true,"in_seconds":15}` |
 | `cancel` | Aborts a pending shutdown/restart | `{"ok":true}` |
@@ -76,6 +78,39 @@ These actions need a login with administrator rights.
 [tools/anydesk-reporter](../anydesk-reporter/README.md) uses an unmodified copy of this
 script on PCs NetSentry has no key for. It only calls the functions that read, for its
 own account and without administrator rights.
+
+### Backup copies
+
+The PC keeps the copies and cannot open them: they are encrypted for a key that is not here.
+**No action reads, renames or deletes one.**
+
+`backup put` reads exactly that many bytes into a temporary file, checks the hash and that it
+begins like an `age` file, and only then gives it its name, `netsentry-<UTC time>.age`, from
+the PC's own clock. Windows itself deletes the temporary file when the script ends in any
+other way. The answer is `{"ok":true,"reason":null,"size","sha256"}` or
+`{"ok":false,"reason"}`:
+
+| `reason` | Why |
+|---|---|
+| `today` | There is one from today (UTC). One a day is taken |
+| `too_large`, `disk_full` | Over `$BackupMaxMB`, or less than `$BackupKeepFreeGB` would stay free |
+| `cut_off`, `too_slow` | The connection ended, sent nothing for 60 s, or took over 30 minutes |
+| `hash`, `not_age` | Not what was announced, or not an encrypted file |
+| `busy` | Another one is arriving |
+| `clock` | The newest copy is from the future: check the PC's clock |
+| `folder`, `not_written` | The folder is a link or cannot be closed to others; Windows could not write |
+
+After each new copy the script tidies by itself. It keeps the newest 8, everything younger
+than 30 days, and the first copy of each of the last 13 months that have one. So a host that
+was taken over can add one useless file a day, but cannot push the good ones out.
+
+Settings, in the block at the top: `$BackupFolder` (`C:\ProgramData\NetSentry\backups`, must
+be on an NTFS disk), `$BackupMaxMB` (512), `$BackupKeepFreeGB` (10). A block from before
+0.50.0 works too: these values are then used.
+
+The folder is made on first use, for Administrators and SYSTEM only, and rights added later
+are taken away again at the next copy. The login needs administrator rights for this. To
+open a copy: [tools/backup-key](../backup-key/README.md).
 
 The same key may open exactly one local forward, to `127.0.0.1:1234` on the PC
 (LM Studio's OpenAI-compatible server), so NetSentry can use the model.
@@ -136,6 +171,11 @@ OpenSSH Server is installed and key-only (`PasswordAuthentication no` in
 
 The script logs every action (never the text of a refused request) to
 `C:\ProgramData\NetSentry\agent.log`.
+
+### Update
+
+Copy the new `pc-agent.ps1` over the installed one, but keep your own settings block (from
+`$Core =` to the `# ====` line). Then test `status` as in step 5.
 
 ## Remove access
 

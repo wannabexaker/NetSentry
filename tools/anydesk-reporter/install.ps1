@@ -11,9 +11,22 @@ $ErrorActionPreference = 'Stop'
 $InLoad = Get-Variable -Name InstallerLoadOnly -ValueOnly -ErrorAction SilentlyContinue
 $ReporterLoadOnly = 'common'
 . (Join-Path $PSScriptRoot 'reporter.ps1')
-. (Join-Path $PSScriptRoot 'window.ps1')
-
 $InSource = $PSScriptRoot
+
+# A file that belongs to several tools: next to this script, or in its own folder of tools/.
+function Find-InShared([string]$name, [string]$folder) {
+    foreach ($path in (Join-Path $InSource $name), (Join-Path $InSource "..\$folder\$name")) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    return $null
+}
+
+if (-not (Find-InShared 'window.ps1' 'common')) {            # there is no window to say it in
+    [void](New-Object -ComObject WScript.Shell).Popup('window.ps1 was not found. Keep the folders tools/anydesk-reporter, tools/pc-agent and tools/common next to each other.', 0, 'NetSentry', 48)
+    return
+}
+. (Find-InShared 'window.ps1' 'common')
+
 $RpFolder = $RpInstalled
 $InTitle = 'NetSentry - AnyDesk reporter'
 $InApp = 'AnyDesk reporter'             # how the question in Telegram calls it
@@ -95,12 +108,7 @@ function Get-InPairingState($pairing) {
 
 # ================================= installing =================================
 
-function Find-InAgent {
-    foreach ($path in (Join-Path $InSource 'pc-agent.ps1'), (Join-Path $InSource '..\pc-agent\pc-agent.ps1')) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
-    }
-    return $null
-}
+function Find-InAgent { return (Find-InShared 'pc-agent.ps1' 'pc-agent') }
 
 function Test-InInstalled { return (Test-Path -LiteralPath (Join-Path $RpFolder 'connection.dat') -PathType Leaf) }
 
@@ -160,7 +168,7 @@ function Install-InReporter($pairing) {
         if (-not (Stop-RpReporter)) { throw 'the old reporter does not end; restart Windows and try again' }
         if ($pairing) { Save-RpConnection $pairing.Address $pairing.Port $pairing.Token }
         foreach ($name in $RpFiles) {
-            $from = $(if ($name -eq 'pc-agent.ps1') { $agent } else { Join-Path $InSource $name })
+            $from = $(if ($name -eq 'pc-agent.ps1') { $agent } elseif ($name -eq 'window.ps1') { Find-InShared $name 'common' } else { Join-Path $InSource $name })
             $to = Join-Path $RpFolder $name
             if ([IO.Path]::GetFullPath($from) -eq [IO.Path]::GetFullPath($to)) { continue }
             # As new files: a copy would bring the mark "from the internet" along.

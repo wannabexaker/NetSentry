@@ -11,7 +11,8 @@ before it replaces the previous one.
 
 **The archive holds whatever the app stores, readable passwords and tokens
 included.** It is written for its owner and one group only, and NetSentry
-leaves it out of the copy it can send to Telegram.
+leaves it out of the copy it can send to Telegram. The
+[encrypted copy](../../docs/PLUGINS.md#the-encrypted-copy-on-the-pc) on the PC has it.
 
 ## Install
 

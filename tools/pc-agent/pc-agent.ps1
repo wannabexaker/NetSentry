@@ -33,10 +33,17 @@
 # $NeedsLogin: services that only run inside a logged-on Windows session (they
 #   start from a scheduled task "at log on", use the desktop, ...). Starting one
 #   with nobody logged in is refused with a clear reason instead of failing.
+#
+# $BackupFolder: where the encrypted copies of NetSentry's backup are kept (an NTFS disk;
+#   only administrators get in). $BackupMaxMB: the largest copy that is taken.
+#   $BackupKeepFreeGB: no copy is taken when the disk would have less free than this.
 
 $Core = 'C:\Path\To\YourLauncher\src\YourLauncher.Core.psm1'
 $Services = @('lmstudio', 'hermes', 'openclaw')
 $NeedsLogin = @('hermes', 'openclaw')
+$BackupFolder = 'C:\ProgramData\NetSentry\backups'
+$BackupMaxMB = 512
+$BackupKeepFreeGB = 10
 
 # ==============================================================================
 
@@ -46,7 +53,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Log = Join-Path $PSScriptRoot 'agent.log'
 $Allowed = @('status', 'summary', 'sleep', 'hibernate', 'shutdown', 'restart', 'cancel', 'free-vram',
-             'anydesk status', 'anydesk off 30', 'anydesk off 120', 'anydesk on') +
+             'anydesk status', 'anydesk off 30', 'anydesk off 120', 'anydesk on', 'backup list') +
            ($Services | ForEach-Object { "start $_"; "stop $_" })
 $HaveCore = Test-Path -LiteralPath $Core -PathType Leaf
 
@@ -200,6 +207,182 @@ function Invoke-McDetached([string]$kind, [string]$target, [string]$value, [int]
 function Find-McModel([string]$key) {
     foreach ($m in @(Get-ModelCatalogCached)) { if (([string]$m.Key) -ceq $key) { return [string]$m.Key } }
     return $null
+}
+
+# ================================ backup copies ===============================
+#
+#   backup put <bytes> <sha256>   takes one encrypted copy of NetSentry's backup from
+#                                 standard input and keeps it
+#   backup list                   how many there are; time, size and hash of the newest
+#
+# This PC only keeps the copies: they are encrypted for a key that is not here. No word
+# reads, renames or deletes one, and the caller chooses no name and no time. One copy a
+# day is taken, and old ones are only tidied away here (Get-BkSurplus), so whoever takes
+# over NetSentry's host cannot push the good copies out.
+
+# An installed copy may still have a settings block from before these settings.
+if (-not (Get-Variable -Name BackupFolder -ValueOnly -ErrorAction SilentlyContinue)) { $BackupFolder = 'C:\ProgramData\NetSentry\backups' }
+if (-not (Get-Variable -Name BackupMaxMB -ValueOnly -ErrorAction SilentlyContinue)) { $BackupMaxMB = 512 }
+if (-not (Get-Variable -Name BackupKeepFreeGB -ValueOnly -ErrorAction SilentlyContinue)) { $BackupKeepFreeGB = 10 }
+
+$BkPutRe = [regex]'\Abackup put ([1-9][0-9]{0,11}) ([0-9a-f]{64})\z'
+$BkNameRe = [regex]'\Anetsentry-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6})Z\.age\z'
+$BkHead = "age-encryption.org/v1`n"
+$BkRights = @('S-1-5-18', 'S-1-5-32-544')    # SYSTEM and Administrators
+$BkIdleSeconds = 60                          # without a single byte
+$BkTotalSeconds = 1800
+$BkKeepNewest = 8
+$BkKeepDays = 30
+$BkKeepMonths = 13                           # this month and the 12 before it
+
+function Get-BkNow { return [DateTime]::UtcNow }
+function Get-BkFree([string]$folder) { return (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($folder))).AvailableFreeSpace }
+
+function Test-BkRights([string]$folder) {
+    $acl = [IO.Directory]::GetAccessControl($folder, 'Access')
+    $who = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value })
+    return ($acl.AreAccessRulesProtected -and $who.Count -gt 0 -and -not @($who | Where-Object { $BkRights -notcontains $_ }).Count)
+}
+
+# The folder, for administrators only. Rights that were added to it are taken away again
+# (Explorer adds some when you click "Continue"). False: it cannot be made safe.
+function Initialize-BkFolder {
+    try {
+        $rights = New-Object Security.AccessControl.DirectorySecurity
+        $rights.SetAccessRuleProtection($true, $false)
+        foreach ($sid in $BkRights) {
+            $rights.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+                (New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        }
+        if (-not [IO.Directory]::Exists($BackupFolder)) { [void][IO.Directory]::CreateDirectory($BackupFolder, $rights) }
+        if ([IO.File]::GetAttributes($BackupFolder) -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if (-not (Test-BkRights $BackupFolder)) { [IO.Directory]::SetAccessControl($BackupFolder, $rights) }
+        return (Test-BkRights $BackupFolder)
+    } catch { return $false }
+}
+
+# The copies, oldest first. The time is the one in the name, which this script made.
+function Get-BkCopies {
+    if (-not [IO.Directory]::Exists($BackupFolder)) { return }
+    $names = @([IO.Directory]::GetFiles($BackupFolder) | ForEach-Object { [IO.Path]::GetFileName($_) })
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    foreach ($name in $names) {
+        $m = $BkNameRe.Match($name)
+        $when = [DateTime]::MinValue
+        if ($m.Success -and [DateTime]::TryParseExact($m.Groups[1].Value, "yyyy-MM-dd'T'HHmmss", [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal', [ref]$when)) { [pscustomobject]@{ Name = $name; Time = $when } }
+    }
+}
+
+# Which copies may go. Kept: the newest 8, everything younger than 30 days, and the first
+# copy of each of the last 13 months that have one. The first, because later ones of the
+# same month cannot replace it; months that have one, because a wrong clock must not make
+# every copy "old".
+function Get-BkSurplus($copies, [DateTime]$now) {
+    $copies = @($copies)
+    $keep = @{}
+    foreach ($c in @($copies | Select-Object -Last $BkKeepNewest)) { $keep[$c.Name] = $true }
+    foreach ($m in @($copies | Group-Object { $_.Time.ToString('yyyyMM', [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object Name | Select-Object -Last $BkKeepMonths)) { $keep[$m.Group[0].Name] = $true }
+    return @($copies | Where-Object { -not $keep[$_.Name] -and ($now - $_.Time).TotalDays -gt $BkKeepDays })
+}
+
+# '' when a copy may be taken now, else why not.
+function Get-BkRefusal([DateTime]$now) {
+    $last = @(Get-BkCopies | Select-Object -Last 1)
+    if (-not $last.Count -or $last[0].Time.Date -lt $now.Date) { return '' }
+    if ($last[0].Time.Date -eq $now.Date) { return 'today' }
+    return 'clock'                                           # the newest one is from the future
+}
+
+# Reads exactly $size bytes. '' or why not. $from is the raw stream: PowerShell's own
+# pipeline would change the bytes.
+function Read-BkBytes([IO.Stream]$from, [IO.Stream]$to, [long]$size, [string]$sha256) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $buffer = New-Object byte[] 1MB
+        $left = $size
+        while ($left -gt 0) {
+            $wait = [Math]::Min($BkIdleSeconds * 1000, $BkTotalSeconds * 1000 - $watch.ElapsedMilliseconds)
+            if ($wait -le 0) { return 'too_slow' }
+            try {
+                $reading = $from.ReadAsync($buffer, 0, [int][Math]::Min($buffer.Length, $left))
+                if (-not $reading.Wait([int]$wait)) { return 'too_slow' }
+                $got = $reading.Result
+            } catch { return 'cut_off' }
+            if ($got -le 0) { return 'cut_off' }
+            $to.Write($buffer, 0, $got)
+            [void]$sha.TransformBlock($buffer, 0, $got, $null, 0)
+            $left -= $got
+        }
+        [void]$sha.TransformFinalBlock($buffer, 0, 0)
+        if (([BitConverter]::ToString($sha.Hash) -replace '-', '').ToLowerInvariant() -cne $sha256) { return 'hash' }
+    } finally { $sha.Dispose() }
+    $head = New-Object byte[] $BkHead.Length
+    $to.Position = 0
+    $n = $to.Read($head, 0, $head.Length)
+    if ([Text.Encoding]::ASCII.GetString($head, 0, $n) -cne $BkHead) { return 'not_age' }
+    $to.Flush($true)
+    return ''
+}
+
+# '' when it is kept, else why not. The temporary file is deleted by Windows itself when
+# this process ends, however it ends. A whole and checked one gets its real name as a
+# second name (a hard link) first, which is what stays.
+function Receive-BkCopy([long]$size, [string]$sha256, [IO.Stream]$from) {
+    if ($size -gt [long]$BackupMaxMB * 1MB) { return 'too_large' }
+    if (-not (Initialize-BkFolder)) { return 'folder' }
+    $why = Get-BkRefusal (Get-BkNow)
+    if ($why) { return $why }
+    if ((Get-BkFree $BackupFolder) - $size -lt [long]$BackupKeepFreeGB * 1GB) { return 'disk_full' }
+    $tmp = Join-Path $BackupFolder 'incoming.tmp'
+    try { $file = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, [IO.FileShare]'Read, Delete', 65536, [IO.FileOptions]::DeleteOnClose) }
+    catch {
+        if ($_.Exception.GetBaseException().HResult -eq 0x80070020) { return 'busy' }        # another one is arriving
+        return 'not_written'
+    }
+    try {
+        $why = Read-BkBytes $from $file $size $sha256
+        if ($why) { return $why }
+        $now = Get-BkNow
+        $why = Get-BkRefusal $now                            # again: now nobody else can be first
+        if ($why) { return $why }
+        $name = 'netsentry-' + $now.ToString("yyyy-MM-dd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture) + '.age'
+        New-Item -ItemType HardLink -Path (Join-Path $BackupFolder $name) -Value $tmp -ErrorAction Stop | Out-Null
+    } catch {
+        if ($_.Exception.GetBaseException().HResult -in 0x80070070, 0x80070027) { return 'disk_full' }
+        Write-Log "backup: not written ($($_.Exception.GetBaseException().GetType().Name))"
+        return 'not_written'
+    } finally { try { $file.Dispose() } catch { } }
+    foreach ($old in @(Get-BkSurplus (Get-BkCopies) $now)) {
+        try { [IO.File]::Delete((Join-Path $BackupFolder $old.Name)); Write-Log "backup: tidied away $($old.Name)" } catch { }
+    }
+    return ''
+}
+
+function Get-BkList {
+    $copies = @(Get-BkCopies)
+    $newest = $null
+    if ($copies.Count) {
+        $file = [IO.File]::Open((Join-Path $BackupFolder $copies[-1].Name), 'Open', 'Read', 'Read')
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {                                                # from the disk, not from memory of it
+            $hash = ([BitConverter]::ToString($sha.ComputeHash($file)) -replace '-', '').ToLowerInvariant()
+            $newest = [ordered]@{ time = $copies[-1].Time.ToString("yyyy-MM-dd'T'HH':'mm':'ss'Z'", [Globalization.CultureInfo]::InvariantCulture); size = $file.Length; sha256 = $hash }
+        } finally { $sha.Dispose(); $file.Dispose() }
+    }
+    return [ordered]@{ ok = $true; count = $copies.Count; newest = $newest }
+}
+
+function Invoke-Backup([string]$word) {
+    if ($word -ceq 'backup list') { return (Get-BkList) }
+    $m = $BkPutRe.Match($word)
+    if (-not $m.Success) { throw 'not a backup action' }
+    $size = [long]$m.Groups[1].Value; $sha256 = $m.Groups[2].Value
+    $why = Receive-BkCopy $size $sha256 ([Console]::OpenStandardInput())
+    Write-Log "backup put, $size bytes -> $(if ($why) { "refused: $why" } else { 'kept' })"
+    if ($why) { return [ordered]@{ ok = $false; reason = $why } }
+    return [ordered]@{ ok = $true; reason = $null; size = $size; sha256 = $sha256 }
 }
 
 # ================================== AnyDesk ===================================
@@ -792,6 +975,8 @@ $Mc = $null
 if ($action -cmatch '^share ([a-z0-9-]{1,40}) (on|off)$') {
     try { $SharePage = Find-SharePage $Matches[1] } catch { $SharePage = $null }
     if ($SharePage) { $Allowed += $action }
+} elseif ($BkPutRe.IsMatch($action)) {
+    $Allowed += $action
 } elseif ($action -cmatch '^mc ') {
     try {
         Import-Module $Core -Force 3>$null
@@ -830,6 +1015,7 @@ try {
     switch -Regex ($action) {
         '^status$'    { Out-Json (Get-Status) }
         '^anydesk '   { Out-Json (Invoke-AnyDesk $action) }
+        '^backup '    { Out-Json (Invoke-Backup $action) }
         '^share [a-z0-9-]+ (on|off)$' {
             $on = ($Matches[1] -eq 'on')
             Invoke-TrackedAction -Kind PageShare -Target $SharePage -Value $(if ($on) { 'true' } else { 'false' }) -Source 'netsentry' | Out-Null

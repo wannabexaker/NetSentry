@@ -72,7 +72,8 @@ The vault requires both files:
 
 Back them up to separate protected locations. Never store `secrets.key` next
 to `secrets.enc` off-box; possession of both removes the protection provided by
-encryption. Preserve file modes `0400` for the key and `0600` for ciphertext.
+encryption. The [encrypted copy](PLUGINS.md#the-encrypted-copy-on-the-pc) on the PC is the
+exception: it has both, behind a key of its own. Preserve file modes `0400` for the key and `0600` for ciphertext.
 
 Restore both files to their original paths, apply modes, and restart:
 
@@ -81,6 +82,8 @@ chmod 400 ~/.config/netsentry/secrets.key
 chmod 600 ~/.config/netsentry/secrets.enc
 sudo systemctl restart netsentry
 ```
+
+A new machine from the encrypted copy: [RESTORE.md](RESTORE.md).
 
 ## Router backups
 

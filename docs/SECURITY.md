@@ -37,7 +37,23 @@ The whitelist reduces exposure but does not replace input validation.
 
 `secrets.enc` is Fernet-encrypted. `secrets.key` is the decryption authority.
 Expected modes are `0600` and `0400` respectively. Back them up separately and
-never commit either file. Never store both together off-box.
+never commit either file. Never store both together off-box, except inside the
+encrypted copy below.
+
+### Encrypted backup copy
+
+Off until `self_backup` has `away` ([PLUGINS.md](PLUGINS.md#the-encrypted-copy-on-the-pc)).
+The copy on the PC holds everything, the vault key too. What protects it is the private key:
+
+- Make it with `tools/backup-key/new-key.ps1` and keep it only in your password manager.
+  Never put it on NetSentry's host, on the PC as a file, or in `config.yaml`.
+- Keep a second copy of the password manager's file on another device. Without the key the
+  copies cannot be opened by anyone.
+- Leave `C:\ProgramData\NetSentry` to administrators. Do not click "Continue" in Explorer
+  to get in; `open-backup.ps1` fetches a copy for you.
+- Check the newest copy with `open-backup.ps1` twice a year.
+- If the private key may be known to someone, make a new one, delete the old copies on the
+  PC, and change the secrets in the vault.
 
 ### Router SSH
 

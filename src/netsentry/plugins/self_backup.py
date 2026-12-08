@@ -9,7 +9,7 @@ that a damaged file or a slip of the hand costs a restore, not a rebuild.
 Left out on purpose: logs, cloned repositories and the downloaded threat feeds
 (all large, all re-creatable).
 
-Two kinds of archive, for two different accidents:
+Where a backup goes, for different accidents:
 
 * **On this machine** (weekly, and `/snapshot`): the full thing, *including the
   vault key* — everything needed to read your secrets, exactly like the live
@@ -22,9 +22,15 @@ Two kinds of archive, for two different accidents:
   a total loss you re-enter the secrets (bot token, …) by hand; everything else
   (settings, device names, lists, schedules, history) comes back from the copy.
 
+* **An encrypted copy on the PC** (``away``, off unless configured): the full
+  archive, encrypted for a key that only the owner has, kept by the workstation
+  plugin's PC. With that key it brings everything back, on a new machine too.
+  See ``core/away_copy.py`` and docs/RESTORE.md.
+
 The archive on this machine can also carry the backup of another app on the
 host (`also`), e.g. one made by tools/app-backup. Those may hold readable
-passwords, so they are never part of the copy that goes to Telegram.
+passwords, so they are never part of the copy that goes to Telegram. The
+encrypted copy has them.
 
 Commands:
     /snapshot      back up now; buttons for the away-copy
@@ -38,12 +44,15 @@ Config keys:
                     (default false; the button under /snapshot overrides it)
     also            list of {name, file[, max_age_days]}: finished backups of
                     other apps to carry along (max_age_days default 3)
+    away            {recipient: age1..., every_days: 7}: the encrypted copy on
+                    the PC; recipient is the public key
 """
 
 from __future__ import annotations
 
 import contextlib
 import fnmatch
+import gzip
 import io
 import json
 import os
@@ -54,8 +63,10 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 
 from ..core import notify, ui
+from ..core.away_copy import Archive, AwayCopy
 from ..core.jsonstore import read_json, write_json
 from ..core.plugin import HealthCheck, Plugin, ScheduledTask
 
@@ -153,6 +164,11 @@ class SelfBackupPlugin(Plugin):
         self._lock = threading.Lock()
         self._offsite_file = Path(self.ctx.state_dir) / "offsite.json"
         self._failed_file = Path(self.ctx.state_dir) / "last_failure"
+        self._away = None
+        if self.cfg.get("away") is not None:
+            self._away = AwayCopy(self, self.cfg["away"], archives=self._archives,
+                                  read_back=self._read_back,
+                                  partial=self._dir / "netsentry-away.partial")
         # First install: don't wait up to a week for the first archive.
         if not any(self._dir.glob("netsentry-*.tar.gz")):
             timer = threading.Timer(float(self.cfg.get("first_backup_delay_s", 45)),
@@ -184,7 +200,10 @@ class SelfBackupPlugin(Plugin):
 
     def scheduled_tasks(self) -> list[ScheduledTask]:
         cron = self.cfg.get("cron", "30 3 * * 0")
-        return [ScheduledTask(cron=cron, func=self.scheduled_backup, name="weekly")]
+        tasks = [ScheduledTask(cron=cron, func=self.scheduled_backup, name="weekly")]
+        if self._away is not None:
+            tasks.append(ScheduledTask(cron="*/5 * * * *", func=self._away.tick, name="away"))
+        return tasks
 
     def on_command(self, command: str, args: str, chat_id: int) -> None:
         if command != "/snapshot":
@@ -203,12 +222,12 @@ class SelfBackupPlugin(Plugin):
             f"Kept in {self._dir} (the newest {self._keep}).\n"
             + self._also_text()
             + "It holds your vault and its key — treat it like a password file.\n\n"
-            + self._offsite_text(),
-            buttons=self._offsite_buttons() + [ui.nav_row()])
+            + self._away_text() + self._offsite_text(),
+            buttons=self._buttons())
 
     def on_callback(self, data: str, chat_id: int, message_id: int,
                     callback_id: str) -> None:
-        # self_backup:send | self_backup:weekly:<on|off>
+        # self_backup:send | self_backup:weekly:<on|off> | self_backup:away
         verb, _, arg = data.partition(":")[2].partition(":")
         answer = getattr(self.notifier, "answer_callback", None)
 
@@ -222,14 +241,16 @@ class SelfBackupPlugin(Plugin):
             if not ok:
                 self.notifier.send_to(chat_id, f"{ui.FAILED} The copy was NOT sent: {detail}. "
                                                "The backups on this machine are untouched.")
+        elif verb == "away" and self._away is not None:
+            ack("Sending…" if self._away.send_now(chat_id) else "A copy is being sent already")
         elif verb == "weekly" and arg in ("on", "off"):
             self._set_offsite(weekly=(arg == "on"))
             ack("Weekly copy on" if arg == "on" else "Weekly copy off")
             edit = getattr(self.notifier, "edit_message", None)
             if edit:
                 edit(chat_id, message_id, ui.title("🗄", "NetSentry backup") + "\n"
-                     + self._offsite_text(),
-                     buttons=self._offsite_buttons() + [ui.nav_row()])
+                     + self._away_text() + self._offsite_text(),
+                     buttons=self._buttons())
         else:
             ack()
 
@@ -246,6 +267,8 @@ class SelfBackupPlugin(Plugin):
             notify.report_problem(self.ctx, _CHECK)
             raise
         self._failed_file.unlink(missing_ok=True)
+        if self._away is not None:
+            self._away.tick()
         if self._offsite().get("weekly"):
             ok, detail = self.send_copy(getattr(self.notifier, "chat_id", None))
             if not ok:
@@ -324,19 +347,36 @@ class SelfBackupPlugin(Plugin):
                          else f"{other.name} is in it too.\n")
         return "".join(lines)
 
-    @staticmethod
-    def _check_archive(path: Path, files: int) -> None:
+    def _check_archive(self, path: Path, files: int) -> None:
         """Read the whole archive back; raises unless every file is in it."""
-        with tarfile.open(path, "r:gz") as tar:
-            found = 0
-            for member in tar:
-                f = tar.extractfile(member)
-                if f is None or sum(len(b) for b in iter(lambda: f.read(1 << 20), b"")) \
-                        != member.size:
-                    raise RuntimeError(f"the archive is damaged at {member.name}")
-                found += 1
+        with path.open("rb") as f:
+            found = self._read_back(f)
         if found != files:
             raise RuntimeError(f"the archive holds {found} of {files} files")
+
+    @staticmethod
+    def _read_back(source: IO[bytes]) -> int:
+        """Read an archive to its last byte, checksum included; returns the file count."""
+        found = 0
+        with gzip.GzipFile(fileobj=source, mode="rb") as unzipped:
+            with tarfile.open(fileobj=unzipped, mode="r:") as tar:
+                for member in tar:
+                    f = tar.extractfile(member)
+                    if f is None or sum(len(b) for b in iter(lambda: f.read(1 << 20), b"")) \
+                            != member.size:
+                        raise RuntimeError(f"the archive is damaged at {member.name}")
+                    found += 1
+            while unzipped.read(1 << 20):        # gzip compares its checksum at the end
+                pass
+        return found
+
+    def _archives(self) -> list[Archive]:
+        """The finished backups on this machine, newest first."""
+        found = []
+        for path in self._dir.glob("netsentry-*.tar.gz"):
+            with contextlib.suppress(FileNotFoundError):     # tidied away meanwhile
+                found.append(Archive(path, path.stat().st_mtime))
+        return sorted(found, key=lambda a: a.made, reverse=True)
 
     def _files(self, root: Path, *, with_key: bool = True):
         if not root.is_dir():
@@ -424,6 +464,13 @@ class SelfBackupPlugin(Plugin):
                 "key, so nobody can read the secrets in it; after a total loss you "
                 "re-enter those by hand and everything else comes back.")
 
+    def _away_text(self) -> str:
+        return "\n".join(self._away.line()) + "\n\n" if self._away is not None else ""
+
+    def _buttons(self) -> list:
+        away = [self._away.button_row()] if self._away is not None else []
+        return away + self._offsite_buttons() + [ui.nav_row()]
+
     def _offsite_buttons(self) -> list:
         name = self.ctx.name
         weekly = bool(self._offsite().get("weekly"))
@@ -453,7 +500,8 @@ class SelfBackupPlugin(Plugin):
     def health(self) -> list[HealthCheck]:
         return self._own_health() + [
             HealthCheck(f"{other.name} backup", not problem, problem or "up to date")
-            for other in self._also for problem in (other.problem(),)]
+            for other in self._also for problem in (other.problem(),)
+        ] + ([self._away.health()] if self._away is not None else [])
 
     def _own_health(self) -> list[HealthCheck]:
         name = _CHECK

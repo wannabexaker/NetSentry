@@ -220,7 +220,7 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/anydesk` | `anydesk` | AnyDesk on your PCs: is someone connected, alerts, off for a while (gaming PC) ([guide](docs/WORKSTATION.md#anydesk-anydesk)) |
 | `/hidway` | `hidway_ops` | HIDway: connected PCs, unknown keys, approve HIDway updates ([guide](docs/HIDWAY_OPS.md)) |
 | `/backup` | `config_backup` | Router config backup now |
-| `/snapshot` | `self_backup` | NetSentry backup now; optional copy without the vault key to Telegram |
+| `/snapshot` | `self_backup` | NetSentry backup now; encrypted copy on the PC ([restore](docs/RESTORE.md)); optional copy without the vault key to Telegram |
 | `/yt` | `youtube_bookmarks` | Saved YouTube videos; paste a link to save one |
 | `/gh` | `github_explorer` | Saved GitHub repos; paste a link to save one |
 
@@ -257,7 +257,9 @@ NetSentry/
 ├── firmware/locator-sensor/         — ESP32 sensor firmware for /where (PlatformIO)
 ├── tools/
 │   ├── anydesk-reporter/            — program on another PC that reports who uses AnyDesk there
-│   ├── pc-agent/                    — script the PC runs for /pc, /aicontrol, /anydesk (fixed action list)
+│   ├── backup-key/                  — windows that make the backup key and open an encrypted copy
+│   ├── common/                      — the look of the Windows windows
+│   ├── pc-agent/                    — script the PC runs for /pc, /aicontrol, /anydesk and backup copies (fixed action list)
 │   ├── read-agent/                  — script a read-only key runs (read_access)
 │   └── read-service/                — process that answers connected apps and takes reports (connected_apps)
 ├── assets/                          — logo and diagrams
@@ -273,7 +275,7 @@ NetSentry/
 
 - RouterOS 7.22.1 returns empty or broken output for `as-value` on several commands, so the MikroTik adapter parses pretty-print output.
 - Guest WiFi interfaces with an inline `security.passphrase` override their security profile; rotation writes both and verifies by reading back. See [docs/GUEST_WIFI.md](docs/GUEST_WIFI.md).
-- The vault key and ciphertext stay on the same host. Copy `secrets.enc` off-host without the key; `/snapshot` sends its Telegram copy without the key.
+- The vault key and ciphertext stay on the same host. Copy `secrets.enc` off-host without the key; `/snapshot` sends its Telegram copy without the key. The copy on the PC has both and is encrypted with `age` for a key that only the owner has.
 - `youtube_bookmarks` never downloads video, and `github_explorer` makes a shallow clone with symlinks disabled and treats it as untrusted.
 - The Pi reboots and runs apt only through a root-owned systemd path unit that acts on one word from a fixed list; the service itself stays unprivileged.
 - Sensors for `/where` are 2.4 GHz only; devices on 5 GHz get a distance from the router, never coordinates.

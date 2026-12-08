@@ -2,6 +2,35 @@
 
 All notable changes to NetSentry.
 
+## [0.50.0] — 2026-12-08
+
+### Added
+
+- **An encrypted copy of the backup on the PC**: once a week, by itself, NetSentry's full
+  backup (with the vault key and the backups it carries along, such as Home Assistant)
+  goes to the gaming PC, encrypted with `age`. The PC keeps it but cannot open it, and
+  neither can NetSentry: the private key is only in your password manager. Off until
+  `self_backup` has `away: {recipient: age1...}`.
+- It is sent when the PC is on; NetSentry never wakes it for this. A copy counts only after
+  the PC found the same hash on its disk. `/snapshot` shows the newest copy and has
+  **🔐 Send a copy now**. One message when the newest copy is older than 14 days or when
+  something needs you, and one when it is fine again.
+- **PC agent**: `backup put <bytes> <sha256>` and `backup list`. There is no word to read,
+  rename or delete a copy. The PC takes one a day and tidies by its own rules, so a
+  taken-over NetSentry host cannot push the good copies out.
+- **`tools/backup-key`**: two windows. `new-key.ps1` makes the key and proves that it is
+  saved in KeePassXC; `open-backup.ps1` checks a copy, says what is in it, and unpacks it.
+- **`docs/RESTORE.md`**: from the copy to a running NetSentry on a new machine.
+
+### Changed
+
+- A new backup is read back including gzip's own checksum.
+- The look of the Windows windows moved to `tools/common/window.ps1`. To install the AnyDesk
+  reporter, keep `tools/common` next to its folder. Installed reporters need no update.
+
+To use it: `sudo apt install age` on NetSentry's host, the new `pc-agent.ps1` on the PC
+(keep your settings at its top), a key from `new-key.ps1`, then `away` in `config.yaml`.
+
 ## [0.49.1] — 2026-12-07
 
 ### Changed

@@ -15,6 +15,7 @@ with the adversarial view.
 | Pi-hole FTL DB | DNS history of the whole household |
 | Dashboard session token | Read access to live device inventory/traffic |
 | Router config backups | The entire network configuration |
+| Encrypted backup copies on the PC, and their private key | Together: every secret NetSentry has. The key is only in the owner's password manager |
 | AnyDesk on the gaming PC | Full control of that PC for whoever is let in |
 | Connected apps' tokens | Read access to the cards the owner ticked, from one machine |
 | AnyDesk reporters' tokens | Reports about AnyDesk on one PC, from that PC; they read nothing |
@@ -37,6 +38,9 @@ with the adversarial view.
 8. **AnyDesk reporter → read service → NetSentry.** The only thing another machine can
    write. Checked strictly on both sides, one small file per reporter, its times and
    names not believed; no report starts an action.
+9. **NetSentry → the PC's backup folder.** The PC takes one encrypted file a day and trusts
+   only its own clock and names; it gives none back. The file can be made by anyone who has
+   the public key, so `open-backup.ps1` treats its content as untrusted.
 
 ## Adversaries
 
@@ -64,6 +68,11 @@ with the adversarial view.
 | **Removed app returns** with a restored backup | Random revision in the list and its export; a mismatch pauses all apps until confirmed | ◑ not for a whole disk image |
 | **Stranger on the PC** through AnyDesk | `anydesk`: urgent alert for an unknown device, changed protection settings, off in two taps; prevention (allow-list, two-factor) is set by hand in AnyDesk | ✅ detect |
 | **Lock-out** by switching AnyDesk off | The PC sets up and checks the restart before it stops the service; the start type stays as it is | ✅ |
+| **Disclosure** — the PC or a copied file falls into other hands | Encrypted with `age` for a key that is on neither machine | ✅ |
+| **Tampering** — a taken-over NetSentry host wants the good copies gone | No word to delete, rename or overwrite; one file a day; the PC keeps the newest 8, everything younger than 30 days and the first of each of the last 13 months | ✅ |
+| **Denial of service** — backups that fill the PC's disk | Size limit, one a day, none when less than 10 GB would stay free | ✅ |
+| **Backups that silently stop** | Stored only after the PC read the hash from its disk; message after 14 days or two failed tries | ✅ |
+| **Tampering** — a false backup file that writes outside its folder | Names checked, only plain files, a new folder for the owner's account alone | ✅ |
 | **Destructive fat-finger / hijack** | Confirmation tier on destructive commands | ✅ |
 | **On-path LAN attack** (ARP spoof / MITM) | `threat_detector`: IP/MAC conflict + MAC-change detection | ✅ detect |
 | **DNS exfil / DGA / malware C2** | `threat_detector`: tunnel aggregation + high-abuse TLDs + newly-seen domains | ✅ detect |
@@ -84,6 +93,12 @@ with the adversarial view.
   cannot be read is "not known", never "nobody".
 - **A compromised NetSentry host** could switch AnyDesk off and on and read the ids
   of its visitors. It gets no shell on the PC and no AnyDesk password.
+- **A compromised NetSentry host** reads the live vault anyway, and can send a worthless file
+  that only looks encrypted: the PC cannot look inside. Older copies stay. Only opening a
+  copy proves it.
+- **An administrator of the PC, or malware with those rights,** can delete the copies. They
+  are a second place, not the only one.
+- **`age` does not say who encrypted a file.** Unpack only copies you took from your own PC.
 - **A connected app proves its machine, not the program.** Anything running as
   the owner there can read the same cards.
 - **An AnyDesk reporter runs in the owner's account.** Whoever controls that account

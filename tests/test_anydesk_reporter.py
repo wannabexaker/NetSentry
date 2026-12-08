@@ -36,7 +36,8 @@ from test_pc_agent_anydesk import (
 )
 
 TOOL = AGENT.parents[1] / "anydesk-reporter"
-SCRIPTS = ("reporter.ps1", "install.ps1", "uninstall.ps1", "window.ps1")
+SCRIPTS = ("reporter.ps1", "install.ps1", "uninstall.ps1")
+WINDOW = AGENT.parents[1] / "common" / "window.ps1"
 EXE = r"D:\Invented\AnyDesk.exe"
 PAIRING, SALT, CODE = "00112233445566778899aabbccddeeff", bytes(range(16)), "ACDE3467"
 MINE = "0a1b2c3d"
@@ -130,11 +131,12 @@ class Laptop:
         self.source, self.shared = root / "source", root / "shared"
         self.anydesk = self.home / "AppData" / "Roaming" / "AnyDesk"
         for folder in (self.app, self.anydesk, self.local, self.source / "pc-agent",
-                       self.source / "anydesk-reporter", self.shared / "export",
+                       self.source / "anydesk-reporter", self.source / "common", self.shared / "export",
                        self.shared / "inbox"):
             folder.mkdir(parents=True)
         for name in SCRIPTS:
             shutil.copy(TOOL / name, self.source / "anydesk-reporter")
+        shutil.copy(WINDOW, self.source / "common")
         shutil.copy(AGENT, self.source / "pc-agent")
         shutil.copy(AGENT, self.app)
         shutil.copy(TOOL / "reporter.ps1", self.app)
@@ -204,7 +206,7 @@ def laptop(tmp_path: Path):
 # ─── the scripts as text (everywhere) ───────────────────────────
 
 def test_the_scripts_are_ascii_with_lf_and_never_touch_anydesk() -> None:
-    for name in SCRIPTS:
+    for name in (*SCRIPTS, WINDOW):
         raw = (TOOL / name).read_bytes()
         assert raw.isascii() and b"\r" not in raw, name
         code = "\n".join(ln.split(" # ")[0] for ln in raw.decode().splitlines()
@@ -506,6 +508,7 @@ def test_allowed_installs_for_this_account_only(laptop: Laptop) -> None:
                             "uninstall.ps1", "window.ps1"]
     folder = laptop.local / "NetSentry" / "anydesk-reporter"
     assert (folder / "pc-agent.ps1").read_bytes() == AGENT.read_bytes()
+    assert (folder / "window.ps1").read_bytes() == WINDOW.read_bytes()
     task = out["task"]
     (action,) = task["Actions"] if isinstance(task["Actions"], list) else [task["Actions"]]
     assert action["Execute"].lower().endswith(r"\system32\conhost.exe")
