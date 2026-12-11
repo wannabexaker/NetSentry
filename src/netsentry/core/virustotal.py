@@ -204,7 +204,7 @@ class Report:
         return self.malicious + self.suspicious + self.harmless + self.undetected
 
 
-_BAD_CHARS = re.compile("[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]")
+_BAD_CHARS = re.compile("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 _ENGINE_RE = re.compile(r"^[\w .+-]{1,40}$")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 

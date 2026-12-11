@@ -26,7 +26,7 @@ PROBLEMS = {
     FAILED: "tailscale did not answer",
 }
 
-_BAD = re.compile("[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]")
+_BAD = re.compile("[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 @dataclass(frozen=True)
