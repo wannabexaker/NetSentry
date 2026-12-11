@@ -196,6 +196,9 @@ In Telegram, `/menu` lists every command as buttons and `/help` shows the typed 
 | `/audit` | `threat_detector` | Record all new domains for a while |
 | `/intel` | `threat_detector` | Malware-domain feeds |
 | `/who [domain]` | `who_asked` | Which device asks for a domain; block or unblock it in Pi-hole |
+| `/vt [domain or IP]` | `virustotal` | Check an outside address or domain on VirusTotal, only when you tap ([guide](docs/VIRUSTOTAL.md)) |
+| `/alarm` | `alarm` | Alarm mode: armed or off, defenses with a confirm tap ([guide](docs/ALARM.md)) |
+| `/remote` | `remote_watch` | Who connects over Tailscale; is Back to Home off? ([guide](docs/ALARM.md)) |
 | `/privacy` | `privacy` | Which devices call home, to which companies, when, how much was blocked |
 | `/kick` | `security_actions` | Disconnect or block a device |
 | `/security` | `security_actions` | Router security summary |

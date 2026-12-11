@@ -75,8 +75,17 @@ def secret():
 
 @secret.command("set")
 @click.argument("key")
-@click.argument("value")
+@click.argument("value", required=False)
 def secret_set(key, value):
+    """Store KEY. Without VALUE it is asked for without showing it (and kept
+    out of the shell history)."""
+    if value is None:
+        value = click.prompt("Value (hidden)", hide_input=True,
+                             confirmation_prompt="Again, to check",
+                             show_default=False).strip()
+    if not value:
+        click.secho("Nothing stored: the value is empty.", fg="red")
+        sys.exit(1)
     v = Vault()
     v.set(key, value)
     click.secho(f"✓ Set {key} ({len(value)} chars)", fg="green")

@@ -73,6 +73,10 @@ printf 'mmc0: timeout waiting for hardware interrupt\\nusb 1-1: new device\\n'
 echo "pihole-FTL $*" >> "$FAKE_CALLS"
 exit 0
 """,
+    "tailscale": """#!/bin/sh
+echo "tailscale $*" >> "$FAKE_CALLS"
+exit 0
+""",
 }
 
 
@@ -285,3 +289,19 @@ def test_dns_encrypted_switches_back_when_the_resolver_answers(helper) -> None:
     assert helper.calls() == 'pihole-FTL --config dns.upstreams ["127.0.0.1#5335"]\n'
     result = helper.json("result.json")
     assert result["exit"] == 0 and result["upstreams"] == ["127.0.0.1#5335"]
+
+
+def test_ts_shields_words_run_only_tailscale_set(helper) -> None:
+    assert helper.run("ts-shields-up\n").returncode == 0
+    assert helper.calls() == "tailscale set --shields-up=true\n"
+    result = helper.json("result.json")
+    assert result["action"] == "ts-shields-up" and result["exit"] == 0
+    assert result["shields_up"] is True
+    helper.run("ts-shields-down")
+    assert helper.calls().endswith("tailscale set --shields-up=false\n")
+    assert helper.json("result.json")["shields_up"] is False
+
+
+def test_a_lookalike_word_is_ignored(helper) -> None:
+    helper.run("ts-shields-upp")
+    assert helper.calls() == "" and not (helper.out / "result.json").exists()

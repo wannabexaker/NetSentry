@@ -203,6 +203,37 @@ def login_failure(line: str) -> str:
     return f"{who}{via}" + (f" — {when}" if when else "")
 
 
+def login_failure_sources(lines: Iterable[str]) -> list[str]:
+    """The distinct source addresses of RouterOS ``login failure`` lines, newest first."""
+    out: list[str] = []
+    for line in reversed(list(lines)):
+        m = _LOGIN_FAIL.search(line)
+        ip = (m.group("ip") or "") if m else ""
+        if ip and ip not in out:
+            out.append(ip)
+    return out
+
+
+def vt_rows(ctx: Any, targets: Iterable[str], *, limit: int = 3) -> list[list[dict[str, str]]]:
+    """``🧪 Check <target>`` rows (VirusTotal) for the outside ones among
+    ``targets``, at most ``limit``; [] when the virustotal plugin isn't loaded.
+    Never raises: a button is never worth an alert."""
+    vt = plugin_named(ctx, "virustotal")
+    if vt is None:
+        return []
+    rows: list[list[dict[str, str]]] = []
+    for target in targets:
+        try:
+            b = vt.button(target, label=f"🧪 Check {target}")
+        except Exception:
+            b = None
+        if b:
+            rows.append([b])
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def device_label(mac: str, *, name: str | None = None, hostname: str | None = None) -> str:
     """What to call a device: the owner's name for it, else its own name, else its MAC."""
     for candidate in (name, hostname):

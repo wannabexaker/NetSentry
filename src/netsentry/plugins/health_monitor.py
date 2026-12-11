@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..core import notify, ui
-from ..core.events import RESTART_REQUESTED
+from ..core.events import RESTART_REQUESTED, security_event
 from ..core.plugin import Card, HealthCheck, Plugin, ScheduledTask
 
 # A reboot / outage this soon after the owner asked for one is the one he asked for.
@@ -352,7 +352,10 @@ class HealthMonitorPlugin(Plugin):
                 )
                 body = "\n".join(f"• {ui.login_failure(f)}" for f in fails[-delta:][:8])
                 self._notify(notify.URGENT, f"{hdr}\n\n{body}", ui.rows(ui.command_row(
-                    self.ctx, ("📋 Router log", "/log"), ("🔒 Security", "/security"))))
+                    self.ctx, ("📋 Router log", "/log"), ("🔒 Security", "/security")),
+                    *ui.vt_rows(self.ctx, ui.login_failure_sources(fails[-delta:]))))
+                security_event(self.ctx, f"{ui.plural(delta, 'failed router login')}",
+                               detail=body[:300], key=f"router_login_fail:{now:%Y%m%d%H%M}")
                 self._record_alert(
                     "router_login",
                     "alert",

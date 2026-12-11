@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta
 
 from ...core import notify, ui
+from ...core.events import security_event
 from ...core.plugin import Card
 from ..read_access import grouped_findings
 from . import threat_intel
@@ -152,6 +153,9 @@ class ApiMixin:
             "subject": subject, "detail": detail, "severity": sev,
             "clients": clients or [],
         })
+        if sev != "info":
+            security_event(self.ctx, f"{_label(kind)}: {subject}"[:120],
+                           detail=str(detail or "")[:300], key=key, high=sev == "attack")
         if immediate or self._immediate_attacks:
             nsid = _SCANS[kind]["id"]
             msg = "\n".join([

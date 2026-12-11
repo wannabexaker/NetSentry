@@ -150,3 +150,23 @@ privacy map. The id of a device that connects can belong to someone else, so:
   through Telegram or a cloud.
 - AnyDesk's password hashes, keys and login tokens never leave the PC. The PC
   sends one fingerprint, made with a key that stays there, to notice a change.
+
+## VirusTotal lookups
+
+This is about the [`virustotal`](VIRUSTOTAL.md) plugin, not the privacy map.
+
+- **What leaves the Pi:** only when you tap `🧪`, one HTTPS request to
+  `www.virustotal.com` with your API key and one outside IP address or domain
+  (the main domain unless you tap `🔍 Check full name`). VirusTotal also sees your
+  home's public address.
+- **What VirusTotal keeps:** per its API documentation, a queried indicator is
+  added to its dataset, which its community can access. Treat every checked
+  name as shared with VirusTotal.
+- **What is never sent:** private, Tailscale, local, reverse-lookup and `.onion`
+  names and addresses, the router, your watched web sites, the dashboard's
+  public address and anything in `never_check`. Nothing is uploaded or
+  submitted for scanning.
+- **What is kept at home:** the answers (`vt_cache.json`, 24 h) and button
+  references (`vt_refs.json`, 7 days), readable by NetSentry's user only and left
+  out of NetSentry's own backups. The log names the kind of lookup, never the
+  name or address.

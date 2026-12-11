@@ -32,7 +32,12 @@ LABELS: dict[str, str] = {
     "reboot": "The restart",
     "dns-plain": "The switch to unencrypted DNS",
     "dns-encrypted": "The switch back to encrypted DNS",
+    "ts-shields-up": "Closing Tailscale access",
+    "ts-shields-down": "Reopening Tailscale access",
 }
+
+#: Every word the root helper accepts (deploy/netsentry-maintenance-helper.sh).
+WORDS = frozenset(LABELS)
 
 # busy.json older than this is a leftover (the helper's own limit is 70 min).
 _BUSY_STALE_S = 80 * 60

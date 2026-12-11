@@ -233,6 +233,7 @@ class SecurityActionsPlugin(Plugin):
             f"📇 Addresses the router knows (ARP): {arp_count}",
         ])
         buttons = ui.rows(ui.command_row(self.ctx, ("👢 Disconnect or block", "/kick")),
+                          *ui.vt_rows(self.ctx, ui.login_failure_sources(fails)),
                           ui.nav_row())
         self.notifier.send_to(chat_id, "\n".join(lines), buttons=buttons)
 

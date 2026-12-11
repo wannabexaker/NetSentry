@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from ...core import notify, ui
+from ...core.events import security_event
 from ...core.pc_agent import OFF, AgentReply, AdSession, AnyDeskStatus
 
 if TYPE_CHECKING:
@@ -190,10 +191,15 @@ class PcWatch:
 
     def _send(self, kind: str, text: str, buttons: list | None) -> bool:
         try:
-            return self.notifier.notify(kind, text, buttons=buttons) is not False
+            sent = self.notifier.notify(kind, text, buttons=buttons) is not False
         except Exception as e:
             self._failed("an AnyDesk message", e)
             return False
+        if sent and kind == notify.URGENT:
+            # The first line never holds a peer id or a visitor's name (see above).
+            title = notify.first_line(text, 120).lstrip("🚨 ")
+            security_event(self.ctx, f"AnyDesk: {title}", key=f"anydesk:{title}")
+        return sent
 
     def _tell(self) -> None:
         state = self._read()

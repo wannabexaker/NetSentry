@@ -689,6 +689,68 @@ never dropped); "nobody asked, rule removed" is `info`.
 | `pihole_api` | string | `http://127.0.0.1` | Pi-hole v6 web API base URL (block / unblock) |
 | `cli_pw_path` | string | `/etc/pihole/cli_pw` | Pi-hole's CLI password file; NetSentry's user must be able to read it |
 
+## `virustotal`
+
+Checks an outside IP address or domain on VirusTotal, only when the owner taps.
+Command: `/vt [domain or IP]`. A `🧪` button appears next to outside names and
+addresses in `/threats` and the daily report, `/who` answers, the privacy map,
+the blocked-connection alerts of `/internet` and failed router logins (alert
+and `/security`). One read-only GET per tap; the main domain by default,
+`🔍 Check full name` for the exact name. Never uploads or submits anything.
+Inside, Tailscale, local and the owner's own names are refused before a button
+exists. The key is the vault key `VIRUSTOTAL_API_KEY`, set with
+`netsentry secret set VIRUSTOTAL_API_KEY` (hidden prompt); without it the
+button opens a "key not set" screen. Full guide: [VIRUSTOTAL.md](VIRUSTOTAL.md).
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `daily_budget` | int | `100` | Checks per UTC day (1-500) |
+| `per_minute` | int | `4` | The free API's limit (1-4) |
+| `cache_hours` | int | `24` | An answer is reused this long (1-168) |
+| `timeout_s` | int | `10` | 3-20 |
+| `scope` | string | `registrable` | `registrable` or `full`: what a first tap looks up |
+| `never_check` | list | `[]` | Addresses, networks and names never sent |
+
+## `remote_watch`
+
+Who reaches the house from outside. Command: `/remote`. Reads
+`tailscale status --json` every minute: an urgent alert for a new tailnet
+device, one message when a device starts talking to this machine and a note
+when it goes quiet. Every `bth_check_minutes` it reads the router's `/ip cloud`
+and alerts when Back to Home VPN is not off. Both alerts arm the alarm. A
+missing or not permitted `tailscale` is reported by `health()`. Guide:
+[ALARM.md](ALARM.md).
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `poll_cron` | string | `* * * * *` | How often to read Tailscale |
+| `bth_check_minutes` | int | `10` | How often to read `/ip cloud` |
+| `idle_after_min` | int | `5` | Quiet this long = the session ended |
+| `min_bytes` | int | `4096` | Traffic growth per read that counts as activity |
+| `session_end_note` | bool | `true` | The "went quiet" note |
+| `timeout_s` | int | `5` | How long `tailscale` may take |
+
+## `alarm`
+
+Alarm mode. Command: `/alarm`. Armed: every alert makes a sound in any
+notification mode, and every `security.event` is relayed at once with defense
+buttons (cut a WiFi device, close access from outside, lock the router), each
+of which asks first. Arms itself on high security events (router login by
+another account, Back to Home on, new tailnet device, router config change
+outside the rotation grace window, attack findings, failed router logins);
+disarms after `auto_disarm_hours` without one. Close access needs the root
+helper words `ts-shields-up` / `ts-shields-down`. Guide: [ALARM.md](ALARM.md).
+
+| Key | Type | Default | Notes |
+|---|---:|---|---|
+| `auto_disarm_hours` | number | `24` | Off again after this long without a serious event |
+| `warn_before_min` | number | `60` | Warning before the auto-disarm (0 = none) |
+| `service_users` | list | `[]` | NetSentry's other router accounts (its own login user is always one) |
+| `login_check_cron` | string | `*/2 * * * *` | How often the router's login log is read |
+| `relay_repeat_min` | number | `10` | The same event is relayed again only after this |
+| `helper_dir` | string | `/var/lib/netsentry-maintenance` | Where the root helper answers |
+| `request_file` | string | power plugin's `power/request` | The helper's request file |
+
 ## `privacy`
 
 `/privacy`: which devices call home, to whom, when and how much was blocked

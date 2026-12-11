@@ -33,10 +33,14 @@
 #   dns-encrypted only if 127.0.0.1:5335 answers a query right now,
 #                 pihole-FTL --config dns.upstreams '["127.0.0.1#5335"]';
 #                 otherwise refused and nothing is changed
+#   ts-shields-up   the alarm's "close access from outside":
+#                 tailscale set --shields-up=true (no device in the tailnet can
+#                 open a connection to this machine; its own stay up)
+#   ts-shields-down tailscale set --shields-up=false (undo)
 #
 # Output goes to a root-owned folder NetSentry can read but not write, so it can
 # not forge a plan: plan-upgrade.json, plan-kernels.json, status.json,
-# health.json, result.json (the last changing action, dns-* included), busy.json (while
+# health.json, result.json (the last changing action, dns-* and ts-* included), busy.json (while
 # running), ignored.json (a word refused because another action was running),
 # pre-reboot.json. Every file is written atomically (temp file + rename), 0644.
 # Logs of each run: /var/log/netsentry-maintenance (the newest 20 are kept).
@@ -76,7 +80,7 @@ word=${word# }
 word=${word%% *}
 
 case "$word" in
-    reboot|refresh|upgrade|prune|tidy|kernels-plan|kernels|eeprom|status|health|dns-plain|dns-encrypted) ;;
+    reboot|refresh|upgrade|prune|tidy|kernels-plan|kernels|eeprom|status|health|dns-plain|dns-encrypted|ts-shields-up|ts-shields-down) ;;
     *)
         # The content is never logged: it is not ours to repeat.
         say "ignored an unknown request"
@@ -618,13 +622,29 @@ def do_dns_encrypted(started):
     set_upstreams(started, DNS_ENCRYPTED)
 
 
+def set_shields(started, on):
+    value = "true" if on else "false"
+    rc, out = run(["tailscale", "set", "--shields-up=" + value], 60)
+    result(started, exit=rc, shields_up=on, output=tail(out, 3),
+           error=[] if rc == 0 else tail(out))
+
+
+def do_ts_shields_up(started):
+    set_shields(started, True)
+
+
+def do_ts_shields_down(started):
+    set_shields(started, False)
+
+
 READ_ONLY = {"refresh": "plan-upgrade.json", "kernels-plan": "plan-kernels.json",
              "status": "status.json", "health": "health.json"}
 ACTIONS = {"refresh": do_refresh, "upgrade": do_upgrade, "prune": do_prune,
            "tidy": do_tidy,
            "kernels-plan": do_kernels_plan, "kernels": do_kernels, "eeprom": do_eeprom,
            "status": do_status, "reboot": do_reboot, "health": do_health,
-           "dns-plain": do_dns_plain, "dns-encrypted": do_dns_encrypted}
+           "dns-plain": do_dns_plain, "dns-encrypted": do_dns_encrypted,
+           "ts-shields-up": do_ts_shields_up, "ts-shields-down": do_ts_shields_down}
 
 
 def main():

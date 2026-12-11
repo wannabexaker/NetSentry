@@ -335,6 +335,34 @@ plugins:
       quarantine_new: false           # unnamed new devices start in quarantine (switch on /internet)
       alert_cooldown_h: 24            # same device + destination reported again after this
 
+  - name: virustotal                  # /vt + 🧪 buttons: check an outside address or domain
+    enabled: true                     # idle until you set the key (docs/VIRUSTOTAL.md):
+    config:                           #   netsentry secret set VIRUSTOTAL_API_KEY
+      daily_budget: 100               # checks per day, of the free 500 (1-500)
+      per_minute: 4                   # the free API's limit (1-4)
+      cache_hours: 24                 # an answer is reused this long (1-168)
+      timeout_s: 10                   # 3-20
+      scope: registrable              # registrable (example.com) | full (cdn.x.example.com)
+      never_check: []                 # never sent: your public IP, your own domains, e.g.
+                                      # ["198.51.100.7", "example.org"]
+
+  - name: remote_watch                # /remote: who connects over Tailscale; Back to Home off?
+    enabled: true                     # read-only: tailscale status + the router's /ip cloud
+    config:
+      bth_check_minutes: 10           # how often to check Back to Home stays off
+      idle_after_min: 5               # quiet this long = a session ended
+      min_bytes: 4096                 # traffic growth per minute that counts as activity
+      session_end_note: true          # a short note when a session ends
+
+  - name: alarm                       # /alarm: loud mode + defense buttons (docs/ALARM.md)
+    enabled: true                     # arms itself on serious events; nothing runs without a tap
+    config:
+      auto_disarm_hours: 24           # off again after this long without a new serious event
+      warn_before_min: 60             # a warning before that, with "keep armed"
+      service_users: []               # router accounts that are NetSentry's own besides the
+                                      # one it logs in with, e.g. [rotation-account]
+      # login_check_cron: "*/2 * * * *"
+
   - name: health_monitor
     enabled: true
     config:

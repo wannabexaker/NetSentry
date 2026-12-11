@@ -54,6 +54,10 @@ _BY_HAND = (
     ("remote_keyboard", "⌨️", "Remote keyboard",
      "Set up HIDway's relay, then enable remote_keyboard in config.yaml.",
      "docs/WORKSTATION.md"),
+    ("virustotal", "🧪", "VirusTotal",
+     "Enable virustotal in config.yaml, then set your key: "
+     "netsentry secret set VIRUSTOTAL_API_KEY",
+     "docs/VIRUSTOTAL.md"),
 )
 
 Screen = tuple[str, list]

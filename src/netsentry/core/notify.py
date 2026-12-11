@@ -19,6 +19,10 @@ The mode comes from the notifier's ``notify_mode`` config key and can be
 changed live; a change made in Telegram is stored in a small state file and
 wins over the config until it is changed again. Anything unreadable → normal.
 
+While the alarm is armed (``plugins/alarm.py``) every alert — urgent, attention
+and info — arrives with sound whatever the mode; reports, recoveries and
+success notes keep following the mode (:data:`ARMED_LOUD`).
+
 This module also carries the hand-off between a plugin that alerted the owner
 itself and the self-check watchdog, so one problem gives one alert and one
 recovery (:func:`report_problem`), and the alert journal: a short record of
@@ -81,11 +85,18 @@ def normalize_mode(value: Any) -> str:
     return text if text in MODES else DEFAULT_MODE
 
 
-def delivery(kind: str, mode: str) -> str | None:
+# The kinds that always make a sound while the alarm is armed.
+ARMED_LOUD = frozenset({URGENT, ATTENTION, INFO})
+
+
+def delivery(kind: str, mode: str, *, armed: bool = False) -> str | None:
     """``"sound"``, ``"silent"`` or ``None`` (do not send) for one message.
 
-    An unknown kind is treated as ``attention``: when in doubt, deliver.
+    An unknown kind is treated as ``attention``: when in doubt, deliver. While
+    ``armed`` every alert kind (:data:`ARMED_LOUD`) makes a sound in any mode.
     """
+    if armed and (kind in ARMED_LOUD or kind not in KINDS):
+        return SOUND
     row = _TABLE.get(kind, _TABLE[ATTENTION])
     return row[normalize_mode(mode)]
 
@@ -100,6 +111,9 @@ class NotifyPolicy:
                         default, "/".join(MODES), self._default)
         self._file = Path(state_file) if state_file else None
         self._lock = threading.Lock()
+        # Set by the alarm plugin while it is armed (this run only; the alarm
+        # keeps its own state and sets it again after a restart).
+        self.armed = False
 
     @property
     def mode(self) -> str:
@@ -130,7 +144,7 @@ class NotifyPolicy:
         return True
 
     def delivery(self, kind: str) -> str | None:
-        return delivery(kind, self.mode)
+        return delivery(kind, self.mode, armed=self.armed)
 
     def _stored(self) -> str:
         if self._file is None:

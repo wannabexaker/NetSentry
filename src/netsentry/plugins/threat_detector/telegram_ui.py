@@ -366,10 +366,34 @@ class TelegramMixin:
             who = f"who_asked:q:{domain}"
             if has_who and len(who.encode()) <= 64:
                 row.append({"text": "🔎 Who asked?", "callback_data": who})
+            check = self._vt_button(domain)
+            if check:
+                row.append(check)
             rows.append(row)
             if len(rows) >= limit:
                 break
         return rows
+
+    def _vt_button(self, domain: str) -> dict[str, str] | None:
+        vt = ui.plugin_named(self.ctx, "virustotal")
+        if vt is None:
+            return None
+        try:
+            return vt.button(domain, label="🧪 VirusTotal")
+        except Exception:
+            self.log.exception("threat_detector: VirusTotal button failed")
+            return None
+
+    def trust_button(self, domain: str) -> dict[str, str] | None:
+        """``✅ Trust <domain>`` for another plugin's screen; None when it is
+        already trusted or too long for a button."""
+        domain = domain.lower().strip(".")
+        data = self._key("allow", domain)
+        allow = self._effective_allow_suffixes()
+        if (data is None or "." not in domain
+                or any(domain == a or domain.endswith("." + a) for a in allow)):
+            return None
+        return ui.button(f"✅ Trust {domain}"[:60], data)
 
     def _report_trust_buttons(self, since_iso: str) -> list:
         """Trust buttons for the flagged domains a report (since ``since_iso``) lists."""

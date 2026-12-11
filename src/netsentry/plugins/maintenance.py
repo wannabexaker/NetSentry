@@ -78,7 +78,8 @@ _KERNELISH = re.compile(r"^(linux-(image|headers|modules|kbuild|support|config)|
 _DONE = {"upgrade": "Upgrade", "prune": "Docker clean-up", "tidy": "Build clean-up",
          "kernels": "Old kernels",
          "eeprom": "Bootloader", "reboot": "Restart",
-         "dns-plain": "Unencrypted DNS", "dns-encrypted": "Encrypted DNS"}
+         "dns-plain": "Unencrypted DNS", "dns-encrypted": "Encrypted DNS",
+         "ts-shields-up": "Tailscale shields up", "ts-shields-down": "Tailscale shields down"}
 
 
 class MaintenancePlugin(Plugin):

@@ -19,6 +19,7 @@ with the adversarial view.
 | AnyDesk on the gaming PC | Full control of that PC for whoever is let in |
 | Connected apps' tokens | Read access to the cards the owner ticked, from one machine |
 | AnyDesk reporters' tokens | Reports about AnyDesk on one PC, from that PC; they read nothing |
+| VirusTotal API key | The owner's VirusTotal account: its quota, and lookups in his name |
 
 ## Trust boundaries
 
@@ -41,6 +42,11 @@ with the adversarial view.
 9. **NetSentry → the PC's backup folder.** The PC takes one encrypted file a day and trusts
    only its own clock and names; it gives none back. The file can be made by anyone who has
    the public key, so `open-backup.ps1` treats its content as untrusted.
+10. **VirusTotal → NetSentry.** An outside answer: read with a size limit, parsed
+    strictly, cleaned and escaped, never acted on by itself. The link shown is built
+    by NetSentry, not taken from the answer.
+11. **Tailscale status → NetSentry.** Device names come from the tailnet's members;
+    they are cleaned and only shown.
 
 ## Adversaries
 
@@ -74,6 +80,11 @@ with the adversarial view.
 | **Backups that silently stop** | Stored only after the PC read the hash from its disk; message after 14 days or two failed tries | ✅ |
 | **Tampering** — a false backup file that writes outside its folder | Names checked, only plain files, a new folder for the owner's account alone | ✅ |
 | **Destructive fat-finger / hijack** | Confirmation tier on destructive commands | ✅ |
+| **Disclosure** — the VirusTotal key (logs, redirect, Telegram) | Vault only; sent only in the `x-apikey` header, no redirect followed, never logged, never shown or accepted in Telegram; hidden prompt on the CLI | ✅ |
+| **Disclosure** — what the household looks up, to VirusTotal | Tap only; main domain by default; inside, Tailscale, local and own names refused; never uploads or submits | ◑ a checked name becomes VirusTotal data |
+| **Denial of service** — VirusTotal quota burnt | Own daily cap, 4/min bucket, cache, no retries, one lookup at a time | ✅ |
+| **Spoofing** — a remote way in that the owner forgot (Back to Home, a new tailnet device) | `remote_watch`: urgent alert for a new tailnet device and for Back to Home not off; both arm the alarm | ✅ detect |
+| **Tampering** — router login by someone else | `alarm`: logins by accounts that are not NetSentry's arm it; lock / cut / close access after a confirm tap; Unlock restores the recorded state | ✅ detect + respond |
 | **On-path LAN attack** (ARP spoof / MITM) | `threat_detector`: IP/MAC conflict + MAC-change detection | ✅ detect |
 | **DNS exfil / DGA / malware C2** | `threat_detector`: tunnel aggregation + high-abuse TLDs + newly-seen domains | ✅ detect |
 | **Supply-chain** — vulnerable/backdoored dependency | CI: `pip-audit`, `bandit`, `gitleaks`, Dependabot, SBOM | ✅ |

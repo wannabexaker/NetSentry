@@ -291,8 +291,10 @@ The path unit watches `~/.local/share/netsentry/power/request` (the service
 user's home; see the dedicated-user section above if that is not `/home`); the service
 runs the helper, which deletes the file first and acts only on one word from a
 fixed list (`reboot`, `refresh`, `upgrade`, `prune`, `tidy`, `kernels-plan`,
-`kernels`, `eeprom`, `status`, `health`, `dns-plain`, `dns-encrypted` — the
-last two switch Pi-hole's upstream, see [DNS privacy](DNS_PRIVACY.md)). Its answers go to `/var/lib/netsentry-maintenance`
+`kernels`, `eeprom`, `status`, `health`, `dns-plain`, `dns-encrypted` — these
+two switch Pi-hole's upstream, see [DNS privacy](DNS_PRIVACY.md) — and
+`ts-shields-up`, `ts-shields-down` — Tailscale shields for the alarm's "close
+access from outside", see [Alarm](ALARM.md)). Its answers go to `/var/lib/netsentry-maintenance`
 (root-owned, readable by NetSentry, not writable), its logs to
 `/var/log/netsentry-maintenance` (the newest 20). Without the helper, the
 buttons report that it is not installed and nothing happens. To use

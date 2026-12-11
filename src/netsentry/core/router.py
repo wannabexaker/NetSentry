@@ -665,6 +665,83 @@ def mode_order_ok(forward: list[tuple[bool, str]]) -> bool:
                    for dyn, c in forward[:anchor[0]])
 
 
+# ─── router services, cloud (Back to Home) and logins ──────────────
+
+#: The management services the alarm's "Lock the router" switches off. ``ssh``
+#: is never among them: NetSentry itself reaches the router over ssh.
+LOCKABLE_SERVICES = ("winbox", "www-ssl", "api-ssl", "www", "api", "ftp", "telnet")
+_SERVICE_NAME_RE = re.compile(r"^[a-z][a-z-]{1,19}$")
+_ENTRY_START_RE = re.compile(r"(?m)^\s*(\d+)\s+([A-Z]*)\s")
+_SERVICE_NAME_FIELD_RE = re.compile(r'(?<![\w-])name=(?:"([^"]*)"|(\S+))')
+_SERVICE_DISABLED_FIELD_RE = re.compile(r'(?<![\w-])disabled=(yes|no|true|false)')
+
+
+def parse_ip_services(out: str) -> dict[str, bool]:
+    """``{service name: disabled}`` out of ``/ip service print detail`` (or
+    ``terse``): the pretty-print, one entry per numbered block.
+
+    An entry is disabled when its flags carry ``X`` (or it says
+    ``disabled=yes``). Entries without a readable name are skipped; for a name
+    listed twice (a dynamic copy) the first wins.
+    """
+    out = out or ""
+    found: dict[str, bool] = {}
+    starts = list(_ENTRY_START_RE.finditer(out))
+    for i, m in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(out)
+        body = out[m.end():end]
+        name_m = _SERVICE_NAME_FIELD_RE.search(body)
+        if not name_m:
+            continue
+        name = (name_m.group(1) or name_m.group(2) or "").strip().lower()
+        if not _SERVICE_NAME_RE.match(name) or name in found:
+            continue
+        dis_m = _SERVICE_DISABLED_FIELD_RE.search(body)
+        disabled = "X" in m.group(2) or bool(dis_m and dis_m.group(1) in ("yes", "true"))
+        found[name] = disabled
+    return found
+
+
+_CLOUD_LINE_RE = re.compile(r"^\s*([a-z][a-z0-9-]*):\s*(.*?)\s*$")
+
+#: Back to Home VPN values that mean "off".
+BTH_OFF = ("disabled", "revoked-and-disabled")
+
+
+def parse_cloud(out: str) -> dict[str, str]:
+    """``/ip cloud print`` (``key: value`` lines) as a dict; values unquoted."""
+    found: dict[str, str] = {}
+    for line in (out or "").splitlines():
+        m = _CLOUD_LINE_RE.match(line)
+        if m:
+            found[m.group(1)] = m.group(2).strip().strip('"')
+    return found
+
+
+@dataclass(frozen=True)
+class RouterLogin:
+    """One ``user X logged in from Y via Z`` line of the router's log."""
+    user: str
+    address: str
+    via: str
+    line: str
+
+
+_LOGIN_RE = re.compile(r"\buser (?P<user>\S+) logged in"
+                       r"(?: from (?P<ip>\S+))?(?: via (?P<via>\S+))?")
+
+
+def parse_logins(lines: list[str]) -> list[RouterLogin]:
+    """Successful logins in router log lines, oldest first."""
+    out = []
+    for line in lines or []:
+        m = _LOGIN_RE.search(line)
+        if m:
+            out.append(RouterLogin(m.group("user"), m.group("ip") or "",
+                                   m.group("via") or "", line.strip()))
+    return out
+
+
 @dataclass
 class SystemStats:
     uptime_seconds: int
@@ -887,6 +964,26 @@ class Router(ABC):
     def files_with_prefix(self, prefix: str) -> list[str] | None:
         """Names of the router's files that start with ``prefix``; None if unreadable."""
         return None
+
+    # --- alarm defenses (management services, Back to Home) ----------
+
+    def ip_services(self) -> dict[str, bool] | None:
+        """``{service: disabled}`` for the router's management services; None
+        when unreadable or unsupported."""
+        return None
+
+    def set_ip_services(self, disabled: dict[str, bool]) -> bool:
+        """Switch services on/off (``{name: disabled}``); never ``ssh``. True
+        only when a read-back shows every change took."""
+        return False
+
+    def cloud_settings(self) -> dict[str, str] | None:
+        """``/ip cloud`` as ``{key: value}``; None when unreadable."""
+        return None
+
+    def bth_disable(self) -> bool:
+        """Revoke and disable the Back to Home VPN. True when it reads back off."""
+        return False
 
     @abstractmethod
     def fetch_file(self, remote_path: str, local_path: str) -> bool: ...
@@ -1740,6 +1837,44 @@ class MikroTikRouter(Router):
         rc, out = self._ssh(
             '/log print without-paging where message~"NS-(MODE|QUAR)-"', timeout=20)
         return parse_mode_blocks(out) if rc == 0 else None
+
+    # ─── alarm defenses ───────────────────────────────────────────
+
+    def ip_services(self) -> dict[str, bool] | None:
+        rc, out = self._ssh("/ip service print detail without-paging")
+        if rc != 0:
+            return None
+        found = parse_ip_services(out)
+        return found or None
+
+    def set_ip_services(self, disabled: dict[str, bool]) -> bool:
+        wanted = {name: bool(off) for name, off in disabled.items()
+                  if _SERVICE_NAME_RE.match(name) and name != "ssh"}
+        if not wanted or len(wanted) != len(disabled):
+            log.error("Refusing service change: %r", sorted(disabled))
+            return False
+        cmd = "; ".join(f'/ip service set [find name="{name}"] '
+                        f'disabled={"yes" if off else "no"}'
+                        for name, off in sorted(wanted.items()))
+        with self._write_lock:
+            rc, _ = self._ssh(cmd, timeout=15)
+        now = self.ip_services()
+        if rc != 0 or now is None:
+            return False
+        return all(now.get(name, off) == off for name, off in wanted.items())
+
+    def cloud_settings(self) -> dict[str, str] | None:
+        rc, out = self._ssh("/ip cloud print")
+        if rc != 0:
+            return None
+        found = parse_cloud(out)
+        return found or None
+
+    def bth_disable(self) -> bool:
+        with self._write_lock:
+            self._ssh("/ip cloud set back-to-home-vpn=revoked-and-disabled", timeout=15)
+        now = self.cloud_settings() or {}
+        return now.get("back-to-home-vpn", "") in BTH_OFF
 
     def export_config(self, remote_filename: str) -> bool:
         with self._write_lock:

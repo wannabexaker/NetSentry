@@ -77,6 +77,7 @@ _FAILED_TEXT = (f"{ui.header(ui.FAILED, 'NetSentry backup', 'NOT made')}\n"
                 "there; details are in the log.")
 
 _SKIP = ("*.log", "*.log.*", "repos", "threat_feeds.json", "*.tmp", "*.png",
+         "vt_cache.json", "vt_refs.json",          # what was looked up: useless after a restore
          "*.corrupt", "*.partial", "__pycache__",
          "*.db-wal", "*.db-shm", "*.db-journal")        # folded into the copy of the .db
 _READ_TRIES = 6

@@ -47,6 +47,8 @@ Use them in anything you touch.
 
 ## State emoji — one meaning each
 
+Other fixed meanings: `🧪` = a VirusTotal check (never `🔎`, which is Who asked).
+
 | | meaning | | meaning |
 |---|---|---|---|
 | 🚨 | attack or outage | ❌ | an action failed |

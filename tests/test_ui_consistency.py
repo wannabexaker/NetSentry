@@ -13,6 +13,7 @@ from unittest.mock import Mock
 from netsentry.core import ui
 from netsentry.core.plugin import Plugin, PluginContext
 from netsentry.plugins.access import AccessPlugin
+from netsentry.plugins.alarm import AlarmPlugin
 from netsentry.plugins.ai_control import AiControlPlugin
 from netsentry.plugins.anydesk import AnyDeskPlugin
 from netsentry.plugins.channel_scan import ChannelScanPlugin
@@ -34,6 +35,7 @@ from netsentry.plugins.morning_briefing import MorningBriefingPlugin
 from netsentry.plugins.pihole_stats import PiholeStatsPlugin
 from netsentry.plugins.power import PowerPlugin
 from netsentry.plugins.privacy import PrivacyPlugin
+from netsentry.plugins.remote_watch import RemoteWatchPlugin
 from netsentry.plugins.hidway_ops import HidwayOpsPlugin
 from netsentry.plugins.router_info import RouterInfoPlugin
 from netsentry.plugins.security_actions import SecurityActionsPlugin
@@ -45,6 +47,7 @@ from netsentry.plugins.speedtest import SpeedtestPlugin
 from netsentry.plugins.telegram_bot import TelegramBotPlugin
 from netsentry.plugins.threat_detector import ThreatDetectorPlugin
 from netsentry.plugins.traffic_report import TrafficReportPlugin
+from netsentry.plugins.virustotal import VirusTotalPlugin
 from netsentry.plugins.who_asked import WhoAskedPlugin
 from netsentry.plugins.wifi_monitor import WifiMonitorPlugin
 from netsentry.plugins.workstation import WorkstationPlugin
@@ -52,7 +55,7 @@ from netsentry.plugins.youtube_bookmarks import YoutubeBookmarksPlugin
 
 CHAT = 42
 ALL_PLUGIN_CLASSES = [
-    AccessPlugin, AiControlPlugin, AnyDeskPlugin, ChannelScanPlugin, ConfigBackupPlugin,
+    AccessPlugin, AiControlPlugin, AlarmPlugin, RemoteWatchPlugin, VirusTotalPlugin, AnyDeskPlugin, ChannelScanPlugin, ConfigBackupPlugin,
     ConnectedAppsPlugin,
     DeviceModesPlugin, DnsPrivacyPlugin, EnergyPlugin,
     GithubExplorerPlugin, HidwayOpsPlugin, HomeAssistantPlugin, IntegrationsPlugin,

@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ...core import netscan, notify, ui
+from ...core.events import security_event
 from ...core.plugin import HealthCheck, Plugin, ScheduledTask
 from . import threat_intel
 from .detectors import (
@@ -51,7 +52,7 @@ from .api import ApiMixin
 from .reports import ReportsMixin
 from .sources import SourcesMixin
 from .store import _CYCLE_KEYS, StoreMixin
-from .taxonomy import _ID_TO_KIND, _SCANS
+from .taxonomy import _ID_TO_KIND, _SCANS, _label
 from .telegram_ui import TelegramMixin
 
 __all__ = ["ThreatDetectorPlugin", "threat_intel", "_ID_TO_KIND", "_SCANS"]
@@ -437,6 +438,7 @@ class ThreatDetectorPlugin(StoreMixin, SourcesMixin, ReportsMixin, ApiMixin,
                     {"subject": f.subject, "detail": f.detail, "severity": f.severity,
                      "clients": sorted(self._clients_for(f, domain_clients))},
                 )
+            self._publish_security(fresh)
             # Opt-in: push only genuine attacks the moment they appear.
             if self._immediate_attacks:
                 urgent = [f for f in fresh if f.severity == "attack"]
@@ -482,6 +484,17 @@ class ThreatDetectorPlugin(StoreMixin, SourcesMixin, ReportsMixin, ApiMixin,
             )
         elif fresh:
             self.log.info("threat_detector recorded %d finding(s) [report mode]", len(fresh))
+
+    def _publish_security(self, findings: list[Finding]) -> None:
+        """Tell the alarm (if loaded) about new findings: attacks and router
+        config changes outside the rotation's grace window arm it; warnings are
+        only relayed while it is armed. Info findings are not security events."""
+        for f in findings:
+            if f.severity == "info":
+                continue
+            security_event(self.ctx, f"{_label(f.kind)}: {f.subject}"[:120],
+                           detail=str(f.detail or "")[:300], key=f"{f.kind}:{f.subject}",
+                           high=f.severity == "attack" or f.kind == "config_drift")
 
     def health(self) -> list[HealthCheck]:
         now = time.time()

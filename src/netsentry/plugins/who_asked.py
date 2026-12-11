@@ -288,7 +288,8 @@ class WhoAskedPlugin(Plugin):
             buttons = [[ui.button(f"🔎 Search for “{domain[:30]}”",
                                   self._key("f", domain[:63]))]]
             self._show(chat_id, message_id, "\n".join(lines + footer[0]),
-                       buttons + footer[1] + [ui.nav_row(f"{self.ctx.name}:h")])
+                       buttons + self._vt_row(domain) + footer[1]
+                       + [ui.nav_row(f"{self.ctx.name}:h")])
             return
         names = self._names_by_ip()
         router_ip = str(getattr(self.router, "host", ""))
@@ -343,7 +344,8 @@ class WhoAskedPlugin(Plugin):
                     buttons.append([{"text": "🎯 Find the device",
                                      "callback_data": self._key("t", domain)}])
         self._show(chat_id, message_id, "\n".join(lines + footer[0]),
-                   buttons + footer[1] + [ui.nav_row(f"{self.ctx.name}:h")])
+                   buttons + self._vt_row(domain) + footer[1]
+                   + [ui.nav_row(f"{self.ctx.name}:h")])
 
     # ─── search ──────────────────────────────────────────────────
 
@@ -489,6 +491,31 @@ class WhoAskedPlugin(Plugin):
         except PiholeError as e:
             self.log.warning("who_asked: Pi-hole block list unavailable: %s", e)
             return None
+
+    def block_button(self, domain: str) -> dict[str, str] | None:
+        """``⛔ Block <domain>`` for another plugin's screen (the same two taps as
+        here); None when blocking is off or ``domain`` isn't one."""
+        domain = domain.lower().strip(".")
+        if self._pihole is None or not _DOMAIN_RE.match(domain):
+            return None
+        return ui.button(f"⛔ Block {domain}"[:60], self._key("b", domain))
+
+    def ask_button(self, domain: str) -> dict[str, str] | None:
+        """``🔎 Who asked?`` for ``domain``, for another plugin's screen."""
+        domain = domain.lower().strip(".")
+        if not _DOMAIN_RE.match(domain):
+            return None
+        return ui.button("🔎 Who asked?", self._key("q", domain))
+
+    def _vt_row(self, domain: str) -> list:
+        vt = ui.plugin_named(self.ctx, "virustotal")
+        try:
+            b = vt.button(domain, label="🧪 Check on VirusTotal",
+                          back=self._key("c", domain)) if vt is not None else None
+        except Exception:
+            self.log.exception("who_asked: VirusTotal button failed")
+            b = None
+        return [[b]] if b else []
 
     def _block_footer(self, domain: str) -> tuple[list[str], list]:
         """Lines and buttons for a domain's block state."""

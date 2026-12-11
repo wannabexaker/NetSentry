@@ -2,6 +2,47 @@
 
 All notable changes to NetSentry.
 
+## [0.51.0] — 2026-12-11
+
+### Added
+
+- **Alarm mode** (`/alarm`): off or armed. While armed every alert makes a sound whatever
+  the notification mode, and every security event arrives at once as its own message
+  with defense buttons. It arms by itself on a serious event — a router login by an
+  account that is not NetSentry's, Back to Home VPN on, a new tailnet device, a router
+  change outside the guest-WiFi rotation's grace window, an attack-severity finding,
+  failed router logins — or with `🔔 Arm now`; it disarms after 24 h without a new
+  serious event (a warning an hour before). The defenses never run by themselves, each
+  needs a confirm tap: **✂️ Cut a device** (WiFi block, with Undo), **🛡 Close access
+  from outside** (Tailscale shields-up on the Pi through the root helper, Back to Home
+  revoked and disabled) and **🔐 Lock the router** (winbox, www-ssl, api-ssl, www, api,
+  ftp and telnet off, ssh kept; Unlock restores exactly the recorded state). One line in
+  the morning briefing while armed or after it armed itself.
+- **Remote-access watch** (`/remote`, plugin `remote_watch`): reads `tailscale status`
+  every minute — an urgent alert for a new device in the tailnet, one message when a
+  device starts talking to the Pi and a short note when it goes quiet — and checks every
+  10 minutes that the router's Back to Home VPN stays off. A missing or not permitted
+  `tailscale` shows in `/health` instead of being guessed.
+- **VirusTotal checks, only when you tap** (`/vt`, plugin `virustotal`): a 🧪 button next
+  to outside domains and addresses in the threat report and live check, `/who` answers,
+  the privacy map, blocked-connection alerts of `/internet` and failed router logins.
+  One message with detections, reputation, owner or registrar, categories, the last
+  analysis and a link, next to Block / Trust / Who asked. The main domain is looked up
+  by default, the full name only by a second tap. Inside, Tailscale, local and your own
+  names are never sent; nothing is uploaded or submitted. At most 100 checks a day and 4
+  a minute, answers cached for 24 h. Off until you set your free key with
+  `netsentry secret set VIRUSTOTAL_API_KEY` (docs/VIRUSTOTAL.md).
+- `netsentry secret set NAME` without a value asks for it without showing it.
+- Root helper words `ts-shields-up` / `ts-shields-down` (`tailscale set --shields-up=…`).
+  Reinstall `deploy/netsentry-maintenance-helper.sh` to use the alarm's 🛡 button.
+- Router: `ip_services()` / `set_ip_services()` (read back after every change, never
+  `ssh`), `cloud_settings()`, `bth_disable()`; `security.event` on the event bus.
+
+### Changed
+
+- Threat findings (except info), wifi findings, failed router logins and urgent AnyDesk
+  alerts publish `security.event`, which the alarm listens to.
+
 ## [0.50.0] — 2026-12-08
 
 ### Added

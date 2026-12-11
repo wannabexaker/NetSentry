@@ -120,6 +120,15 @@ class MorningBriefingPlugin(Plugin):
         ]
         if ph_top:
             lines.append("   Most blocked: " + ", ".join(f"{d[:40]} ({c:,})" for d, c in ph_top))
+        # The alarm, when it is armed or armed itself in the last day.
+        alarm = ui.plugin_named(self.ctx, "alarm")
+        if alarm is not None:
+            try:
+                line = alarm.summary_line()
+                if line:
+                    lines.append(line)
+            except Exception:
+                self.log.exception("alarm summary failed")
         # One line from the self-check, so a monitor that quietly stopped
         # shows up in the first message of the day.
         checker = ui.plugin_named(self.ctx, "self_check")

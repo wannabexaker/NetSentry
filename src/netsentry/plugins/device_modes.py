@@ -541,8 +541,17 @@ class DeviceModesPlugin(Plugin):
             if rest:
                 lines.append(rest)
         lines.append("Allow adds it to the device's allow-list and switches it to Filtered.")
-        rows = [[ui.button(f"✅ Allow {b.dst}", f"{self.ctx.name}:al:{tok}:{i}")]
-                for i, b in enumerate(shown)]
+        vt = ui.plugin_named(self.ctx, "virustotal")
+        rows = []
+        for i, b in enumerate(shown):
+            row = [ui.button(f"✅ Allow {b.dst}", f"{self.ctx.name}:al:{tok}:{i}")]
+            try:
+                check = vt.button(b.dst, label="🧪 Check") if vt is not None else None
+            except Exception:
+                check = None
+            if check:
+                row.append(check)
+            rows.append(row)
         rows.append([ui.button("🔕 Ignore", f"{self.ctx.name}:ig:{tok}"),
                      self._device_button(mac)])
         self._notify(notify.INFO, "\n".join(lines), rows)

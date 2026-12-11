@@ -534,6 +534,13 @@ class PrivacyPlugin(Plugin):
         for t in targets:
             if t in listed:
                 rows.append([ui.button(f"↩️ Off our list: {t}"[:60], self._key("r", days, t))])
+        vt = ui.plugin_named(self.ctx, "virustotal")
+        try:
+            check = vt.button(reg, label=f"🧪 VirusTotal: {reg}"[:60]) if vt else None
+        except Exception:
+            check = None
+        if check:
+            rows.append([check])
         rows.append(self._nav(back or self._key("h", days)))
         return "\n".join(out), rows
 
